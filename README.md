@@ -1,13 +1,19 @@
 # DisViewer
 
 Serveur web qui affiche les clients connectés et leur statut.
+Tout fonctionne sous Windows uniquement : le serveur et le client.
 Le client est un exécutable minuscule en C, sans dépendance externe.
 Le serveur est en Node.js, sans aucune dépendance externe.
 
-## Lancer le serveur
+## Lancer le serveur (Windows)
 
-```bash
-node server.js        # ou : npm start
+Il faut Node.js installé (https://nodejs.org).
+
+Double-clique sur `start.bat` (ou `start.bat 8080` pour un autre port).
+Sinon, dans une invite de commandes :
+
+```bat
+node server.js
 ```
 
 Le serveur écoute sur le port 3000 (variable `PORT` pour changer).
@@ -16,6 +22,7 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
 ## Dossiers
 
 - `server.js`, `public/` : le serveur web et l'interface.
+- `start.bat` : script Windows qui lance le serveur.
 - `client/main.c` : le code source du client C.
 - `compiler/` : le compilateur local qui sert à créer les clients
   (il faut y décompresser w64devkit, voir `compiler/README.txt`).
@@ -61,24 +68,16 @@ Pages et points d'entrée :
 - `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
 - `GET /api/clients` : liste des clients au format JSON.
 
-## Compiler le client
+## Compiler le client (Windows uniquement)
 
-Il faut un compilateur C.
+Il faut le compilateur w64devkit (gcc pour Windows). Dans le dossier `client` :
 
-Windows (MinGW-w64 : MSYS2, ou w64devkit), dans le dossier `client` :
-
-```bash
+```bat
 gcc -Os -s -mwindows -o disviewer-client.exe main.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
 ```
 
-Linux / macOS (version console, sans fenêtre) :
-
-```bash
-cc -Os -s -pthread -o disviewer-client main.c
-```
-
-Résultat : un seul fichier d'environ 24 Ko sur Windows, 19 Ko sur Linux.
-L'exécutable Windows n'utilise que des fichiers déjà présents dans Windows 10/11
+Résultat : un seul fichier d'environ 24 Ko.
+L'exécutable n'utilise que des fichiers déjà présents dans Windows 10/11
 (`WINHTTP.dll`, `USER32.dll`, `GDI32.dll`, `SHELL32.dll`, `ADVAPI32.dll`,
 `KERNEL32.dll`, le runtime C universel). Rien d'autre à installer sur
 l'ordinateur cible.
@@ -89,7 +88,7 @@ Le client fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
 
 Double-clique sur `disviewer-client.exe`, ou en ligne de commande :
 
-```bash
+```bat
 disviewer-client.exe -server http://192.168.1.10:3000 -name "PC Bureau"
 ```
 
@@ -118,15 +117,13 @@ La croix de la fenêtre quitte le client, comme le bouton « Quitter et fermer �
 Au retour de veille de l'ordinateur, le client se reconnecte immédiatement,
 sans attendre.
 
-Sur Linux / macOS, le client reste une version console : `Ctrl+C` l'arrête.
-
 ## Infos affichées dans l'interface
 
 - **Client** : nom de l'ordinateur (ou `-name`) et identifiant.
 - **Statut** : En attente / Hors ligne.
 - **Utilisateur** : compte Windows de la personne.
 - **Système** : Windows 11, Windows 10, Windows 8.1, Windows 8, Windows 7,
-  Linux, macOS, avec l'architecture (amd64, arm64…).
+  avec l'architecture (amd64, arm64…).
 - **Provenance** : pays déduit de l'adresse IP, avec son drapeau.
   Les adresses locales (127.0.0.1, 192.168.x.x, 10.x.x.x…) sont marquées
   « Réseau local ». Pour les adresses publiques, le serveur interroge le

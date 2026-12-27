@@ -292,14 +292,12 @@ function handleDashboardStream(req, res) {
 
 // Cherche gcc : variable DISVIEWER_CC, puis dossier compiler/ du serveur.
 function findCompiler() {
-  const exe = process.platform === "win32" ? ".exe" : "";
   const candidates = [];
   if (process.env.DISVIEWER_CC) candidates.push(process.env.DISVIEWER_CC);
   candidates.push(
-    path.join(COMPILER_DIR, "bin", "gcc" + exe), // w64devkit (Windows)
-    path.join(COMPILER_DIR, "gcc" + exe),
-    path.join(COMPILER_DIR, "w64devkit", "bin", "gcc" + exe),
-    path.join(COMPILER_DIR, "bin", "x86_64-w64-mingw32-gcc" + exe) // llvm-mingw (Linux)
+    path.join(COMPILER_DIR, "bin", "gcc.exe"), // w64devkit
+    path.join(COMPILER_DIR, "gcc.exe"),
+    path.join(COMPILER_DIR, "w64devkit", "bin", "gcc.exe")
   );
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;

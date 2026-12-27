@@ -1,5 +1,4 @@
 node_modules/
-client/disviewer-client
 client/disviewer-client.exe
 *.o
 disviewer.zip

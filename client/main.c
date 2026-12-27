@@ -1,12 +1,11 @@
 /*
- * DisViewer - client executable.
+ * DisViewer - client executable Windows.
  *
  * Se connecte au serveur web DisViewer et reste en attente d'ordres.
  * Envoie au serveur, toutes les 2 s : nom d'utilisateur, temps d'inactivite,
  * titre de la fenetre active et ping (aller-retour de la requete).
- * Aucune dependance externe :
- *   - Windows        : API Windows (WinHTTP, USER32, GDI32, SHELL32, ADVAPI32).
- *   - Linux / macOS  : sockets BSD + pthreads (version console).
+ * Aucune dependance externe : API Windows seulement (WinHTTP, USER32,
+ * GDI32, SHELL32, ADVAPI32).
  *
  * Windows : au lancement, une petite fenetre s'ouvre avec deux boutons :
  *   - "Quitter et fermer" : deconnecte et arrete tout (desactive la persistance).
@@ -16,9 +15,8 @@
  *       * redemarre tout seul s'il est arrete (processus surveillant).
  *   Fermer la fenetre par la croix quitte le client.
  *
- * Compilation :
- *   Windows : gcc -Os -s -mwindows -o disviewer-client.exe main.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
- *   Linux   : cc  -Os -s -pthread -o disviewer-client main.c
+ * Compilation (Windows, w64devkit) :
+ *   gcc -Os -s -mwindows -o disviewer-client.exe main.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
  *
  * Utilisation :
  *   disviewer-client -server http://ADRESSE:3000 [-name NOM]
@@ -31,7 +29,6 @@
 #include <string.h>
 #include <wchar.h>
 
-#ifdef _WIN32
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -42,15 +39,6 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <winhttp.h>
-#else
-#include <netdb.h>
-#include <pthread.h>
-#include <signal.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <time.h>
-#include <unistd.h>
-#endif
 
 #if defined(__x86_64__) || defined(_M_X64)
 #define ARCH_NAME "amd64"
@@ -87,21 +75,11 @@ static volatile int g_connected = 0;
 /* ------------------------------------------------------------------ */
 
 static void sleep_seconds(int seconds) {
-#ifdef _WIN32
     Sleep((DWORD)seconds * 1000);
-#else
-    sleep((unsigned)seconds);
-#endif
 }
 
 static uint64_t now_ms(void) {
-#ifdef _WIN32
     return (uint64_t)GetTickCount64();
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-#endif
 }
 
 static void copy_lower(const char *in, char *out, size_t outlen) {
@@ -123,39 +101,22 @@ static uint64_t fnv1a(uint64_t h, const char *s) {
 }
 
 static int get_host_name(char *out, size_t len) {
-#ifdef _WIN32
     DWORD n = (DWORD)len;
     if (GetComputerNameA(out, &n) && n > 0) {
         out[n] = 0;
         return 1;
     }
-#else
-    if (gethostname(out, len) == 0) {
-        out[len - 1] = 0;
-        return 1;
-    }
-#endif
     return 0;
 }
 
 static void get_user_name(char *out, size_t len) {
+    DWORD n;
     out[0] = 0;
-#ifdef _WIN32
-    {
-        DWORD n = GetEnvironmentVariableA("USERNAME", out, (DWORD)len);
-        if (n == 0 || n >= len) out[0] = 0;
-    }
-#else
-    {
-        const char *u = getenv("USER");
-        if (!u || !*u) u = getenv("LOGNAME");
-        if (u) snprintf(out, len, "%s", u);
-    }
-#endif
+    n = GetEnvironmentVariableA("USERNAME", out, (DWORD)len);
+    if (n == 0 || n >= len) out[0] = 0;
 }
 
-/* Nom de systeme lisible : "Windows 11", "Windows 10", "Linux", "macOS". */
-#ifdef _WIN32
+/* Nom de systeme lisible : "Windows 11", "Windows 10", "Windows 8.1"... */
 typedef struct {
     ULONG dwOSVersionInfoSize;
     ULONG dwMajorVersion;
@@ -165,10 +126,8 @@ typedef struct {
     WCHAR szCSDVersion[128];
 } OsVersionInfoW;
 typedef LONG(WINAPI *RtlGetVersionFn)(OsVersionInfoW *);
-#endif
 
 static void get_os_name(char *out, size_t outlen) {
-#ifdef _WIN32
     HMODULE ntdll = GetModuleHandleA("ntdll.dll");
     OsVersionInfoW info;
     memset(&info, 0, sizeof info);
@@ -187,16 +146,10 @@ static void get_os_name(char *out, size_t outlen) {
         }
     }
     snprintf(out, outlen, "Windows");
-#elif defined(__APPLE__)
-    snprintf(out, outlen, "macOS");
-#else
-    snprintf(out, outlen, "Linux");
-#endif
 }
 
 /* Secondes depuis la derniere action souris/clavier. -1 si indisponible. */
 static int get_idle_seconds(void) {
-#ifdef _WIN32
     LASTINPUTINFO lii;
     lii.cbSize = sizeof lii;
     if (!GetLastInputInfo(&lii)) return -1;
@@ -204,37 +157,27 @@ static int get_idle_seconds(void) {
         DWORD diff = GetTickCount() - lii.dwTime;
         return (int)(diff / 1000);
     }
-#else
-    return -1;
-#endif
 }
 
 /* Titre de la fenetre active, en UTF-8. Vide si indisponible. */
 static void get_active_caption(char *out, size_t outlen) {
+    HWND hwnd = GetForegroundWindow();
+    wchar_t wtitle[128];
+    int n;
     out[0] = 0;
-#ifndef _WIN32
-    (void)outlen;
-#endif
-#ifdef _WIN32
+    if (!hwnd || outlen < 2) return;
+    n = GetWindowTextW(hwnd, wtitle, 128);
+    if (n <= 0) return;
+    if (WideCharToMultiByte(CP_UTF8, 0, wtitle, -1, out, (int)outlen, NULL, NULL) <= 0) {
+        out[0] = 0;
+        return;
+    }
     {
-        HWND hwnd = GetForegroundWindow();
-        wchar_t wtitle[128];
-        int n;
-        if (!hwnd || outlen < 2) return;
-        n = GetWindowTextW(hwnd, wtitle, 128);
-        if (n <= 0) return;
-        if (WideCharToMultiByte(CP_UTF8, 0, wtitle, -1, out, (int)outlen, NULL, NULL) <= 0) {
-            out[0] = 0;
-            return;
-        }
-        {
-            char *p;
-            for (p = out; *p; p++) {
-                if ((unsigned char)*p < 0x20) *p = ' ';
-            }
+        char *p;
+        for (p = out; *p; p++) {
+            if ((unsigned char)*p < 0x20) *p = ' ';
         }
     }
-#endif
 }
 
 /* Meme identifiant entre deux lancements, pour que l'interface retrouve
@@ -468,10 +411,8 @@ static int init_client(const Options *o) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Windows : fenetre, icone de notification, persistance, WinHTTP      */
+/* Fenetre, icone de notification, persistance, WinHTTP                */
 /* ------------------------------------------------------------------ */
-
-#ifdef _WIN32
 
 #define WM_TRAY_MSG (WM_APP + 1)
 #define WM_STATUS_MSG (WM_APP + 2)
@@ -1066,248 +1007,6 @@ static int win_main(int argc, char **argv) {
     return gui_message_loop();
 }
 
-#else /* Linux / macOS : console + sockets BSD */
-
-static void on_signal(int sig) {
-    (void)sig;
-    /* write() seulement : sur, depuis un gestionnaire de signal. */
-    if (write(1, "\nArret du client.\n", 18) < 0) {
-        /* rien a faire */
-    }
-    _exit(0);
-}
-
-static void run_stream(void) {
-    struct addrinfo hints;
-    struct addrinfo *res = NULL;
-    struct addrinfo *ai;
-    char portstr[16];
-    char request[2048];
-    char head[4096];
-    char buf[2048];
-    char statusline[128];
-    size_t hlen = 0;
-    size_t sep = 0;
-    int fd = -1;
-    int reqlen;
-    LineReader reader;
-
-    snprintf(portstr, sizeof portstr, "%d", g_port);
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(g_host, portstr, &hints, &res) != 0) {
-        printf("Impossible de trouver %s\n", g_host);
-        return;
-    }
-    for (ai = res; ai; ai = ai->ai_next) {
-        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) continue;
-        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
-        close(fd);
-        fd = -1;
-    }
-    freeaddrinfo(res);
-    if (fd < 0) {
-        printf("Connexion impossible a %s:%d\n", g_host, g_port);
-        return;
-    }
-
-    reqlen = snprintf(request, sizeof request,
-                      "GET %s HTTP/1.1\r\n"
-                      "Host: %s:%d\r\n"
-                      "Accept: text/event-stream\r\n"
-                      "Cache-Control: no-cache\r\n"
-                      "Connection: keep-alive\r\n\r\n",
-                      g_stream_path, g_host, g_port);
-    if (send(fd, request, (size_t)reqlen, 0) != reqlen) {
-        close(fd);
-        return;
-    }
-
-    /* Lire l'entete HTTP jusqu'a la ligne vide. */
-    while (hlen + 1 < sizeof head) {
-        ssize_t n = recv(fd, head + hlen, sizeof head - 1 - hlen, 0);
-        char *p;
-        if (n <= 0) {
-            close(fd);
-            printf("Connexion impossible a %s:%d\n", g_host, g_port);
-            return;
-        }
-        hlen += (size_t)n;
-        head[hlen] = 0;
-        p = strstr(head, "\r\n\r\n");
-        if (p) {
-            sep = (size_t)(p - head) + 4;
-            break;
-        }
-    }
-    if (sep == 0) {
-        close(fd);
-        printf("Reponse invalide du serveur\n");
-        return;
-    }
-
-    {
-        size_t ll = strcspn(head, "\r\n");
-        if (ll >= sizeof statusline) ll = sizeof statusline - 1;
-        memcpy(statusline, head, ll);
-        statusline[ll] = 0;
-    }
-    if (strncmp(statusline, "HTTP/1.", 7) != 0 || strstr(statusline, " 200") == NULL) {
-        printf("Le serveur a repondu : %s\n", statusline);
-        close(fd);
-        return;
-    }
-
-    printf("Connecte au serveur. En attente d'ordres...\n");
-    fflush(stdout);
-    g_connected = 1;
-
-    reader.len = 0;
-    feed_lines(&reader, head + sep, hlen - sep);
-    for (;;) {
-        ssize_t n = recv(fd, buf, sizeof buf, 0);
-        if (n <= 0) break;
-        feed_lines(&reader, buf, (size_t)n);
-    }
-    close(fd);
-    g_connected = 0;
-    printf("Connexion perdue\n");
-}
-
-/* Envoie les infos du client. Rend la duree de l'aller-retour en ms,
- * ou -1 en cas d'echec. Sous Linux/macOS : inactivite et fenetre vide. */
-static int send_status(int idle, const char *caption, int ping) {
-    struct addrinfo hints;
-    struct addrinfo *res = NULL;
-    struct addrinfo *ai;
-    char portstr[16];
-    char path[3072];
-    char request[4096];
-    char response[256];
-    int fd = -1;
-    int reqlen;
-    uint64_t t0;
-    ssize_t n;
-    int rtt = -1;
-
-    if (!build_status_path(path, sizeof path, idle, caption, ping)) return -1;
-
-    snprintf(portstr, sizeof portstr, "%d", g_port);
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(g_host, portstr, &hints, &res) != 0) return -1;
-
-    t0 = now_ms();
-    for (ai = res; ai; ai = ai->ai_next) {
-        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) continue;
-        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
-        close(fd);
-        fd = -1;
-    }
-    freeaddrinfo(res);
-    if (fd < 0) return -1;
-
-    reqlen = snprintf(request, sizeof request,
-                      "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
-                      path, g_host, g_port);
-    if (reqlen <= 0 || (size_t)reqlen >= sizeof request) {
-        close(fd);
-        return -1;
-    }
-    if (send(fd, request, (size_t)reqlen, 0) != reqlen) {
-        close(fd);
-        return -1;
-    }
-    n = recv(fd, response, sizeof response - 1, 0);
-    close(fd);
-    if (n <= 0) return -1;
-    response[n] = 0;
-    if (strncmp(response, "HTTP/1.", 7) != 0 || strstr(response, " 200") == NULL) return -1;
-    rtt = (int)(now_ms() - t0);
-    return rtt;
-}
-
-static void *stream_thread(void *arg) {
-    (void)arg;
-    for (;;) {
-        run_stream();
-        g_connected = 0;
-        printf("Nouvelle tentative dans %d s...\n", RETRY_DELAY_SEC);
-        fflush(stdout);
-        sleep_seconds(RETRY_DELAY_SEC);
-    }
-    return NULL;
-}
-
-static void status_loop(void) {
-    int last_ping = -1;
-    for (;;) {
-        if (g_connected) {
-            char caption[512];
-            int idle;
-            int rtt;
-            idle = get_idle_seconds();
-            get_active_caption(caption, sizeof caption);
-            rtt = send_status(idle, caption, last_ping);
-            last_ping = (rtt >= 0) ? rtt : -1;
-        } else {
-            last_ping = -1;
-        }
-        sleep_seconds(STATUS_INTERVAL_SEC);
-    }
-}
-
-static void usage(const char *prog) {
-    printf("DisViewer - client executable\n");
-    printf("Usage : %s -server http://ADRESSE:3000 [-name NOM]\n", prog);
-    printf("  -server  adresse du serveur web (ou variable DISVIEWER_SERVER)\n");
-    printf("  -name    nom affiche dans l'interface (defaut : nom de l'ordinateur)\n");
-}
-
-#endif
-
 int main(int argc, char **argv) {
-#ifdef _WIN32
     return win_main(argc, argv);
-#else
-    Options o;
-    pthread_t th;
-
-    parse_args(argc, argv, &o);
-    if (o.bad || o.watchdog_pid > 0) {
-        usage(argv[0]);
-        return 1;
-    }
-    if (o.help) {
-        usage(argv[0]);
-        return 0;
-    }
-    if (!init_client(&o)) {
-        printf("Adresse refusee : %s\n", o.server);
-        printf("Utilise une adresse http://, par exemple http://192.168.1.10:3000\n");
-        return 1;
-    }
-
-    {
-        struct sigaction sa;
-        memset(&sa, 0, sizeof sa);
-        sa.sa_handler = on_signal;
-        sigemptyset(&sa.sa_mask);
-        sigaction(SIGINT, &sa, NULL);
-        sigaction(SIGTERM, &sa, NULL);
-        signal(SIGPIPE, SIG_IGN);
-    }
-
-    printf("DisViewer - client (id %s)\n", g_id);
-    printf("Serveur : %s\n", o.server);
-    fflush(stdout);
-
-    pthread_create(&th, NULL, stream_thread, NULL);
-    status_loop();
-    return 0;
-#endif
 }
