@@ -28,18 +28,28 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
    dossier `compiler/`. Le serveur cherche `compiler/w64devkit/bin/gcc.exe`
    (ou `compiler/bin/gcc.exe`). Autre emplacement possible : variable
    d'environnement `DISVIEWER_CC` avec le chemin complet de gcc.
-2. Dans l'interface, section « Créer un client » : indique l'adresse du
-   serveur (IP ou nom de machine) et le port, puis clique sur
-   « Compiler le client ».
+2. Dans l'interface, onglet « Builder » : indique l'adresse du serveur
+   (IP ou nom de machine) et le port, puis clique sur « Compiler le client ».
 3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
    par défaut à l'adresse et au port indiqués. `client/main.c` n'est pas
    modifié : l'adresse est intégrée à la compilation.
 
 Si le compilateur est absent, le serveur affiche un message clair.
 
+## Interface
+
+Une barre à gauche donne accès à trois onglets :
+
+- **Dashboard** : vue d'ensemble (clients connectés, hors ligne, total,
+  ping moyen) et liste des clients connectés en ce moment.
+- **Clients** : tableau complet de tous les clients (statut, utilisateur,
+  système, provenance, IP, ping, inactivité, fenêtre active, connexion).
+- **Builder** : création du client (adresse, port, compilation,
+  téléchargement de l'exécutable Windows).
+
 Pages et points d'entrée :
 
-- `/` : interface (clients connectés, création de client).
+- `/` : interface.
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client.
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.

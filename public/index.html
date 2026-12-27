@@ -3,83 +3,158 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>DisViewer — Clients</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f8cff'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'%3ED%3C/text%3E%3C/svg%3E" />
+    <title>DisViewer — Serveur</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f8cff'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'%3ED%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">D</div>
-        <div>
-          <h1>DisViewer</h1>
-          <p class="subtitle">Clients connectés au serveur</p>
-        </div>
-      </div>
-      <div class="live" id="live">
-        <span class="dot"></span>
-        <span id="live-text">Connexion…</span>
-      </div>
-    </header>
-
-    <main>
-      <section class="summary" id="summary">Aucun client connecté</section>
-
-      <section class="panel">
-        <div class="table-wrap">
-          <table id="clients-table" hidden>
-            <thead>
-              <tr>
-                <th>Client</th>
-                <th>Statut</th>
-                <th>Utilisateur</th>
-                <th>Système</th>
-                <th>Provenance</th>
-                <th>Adresse IP</th>
-                <th>Ping</th>
-                <th>Inactivité</th>
-                <th>Fenêtre active</th>
-                <th>Connexion</th>
-              </tr>
-            </thead>
-            <tbody id="clients-body"></tbody>
-          </table>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="logo">D</div>
+          <div>
+            <h1>DisViewer</h1>
+            <p class="subtitle">Serveur</p>
+          </div>
         </div>
 
-        <div class="empty" id="empty">
-          <h2>Aucun client connecté</h2>
-          <p>Lance l’exécutable sur l’ordinateur du client :</p>
-          <code id="cmd-example">disviewer-client -server http://…</code>
-          <p class="hint">Le client apparaîtra ici automatiquement, en statut « En attente ».</p>
-        </div>
-      </section>
+        <nav class="nav" id="nav" aria-label="Navigation">
+          <button type="button" data-tab="dashboard" class="active">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <span>Dashboard</span>
+          </button>
+          <button type="button" data-tab="clients">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="2" />
+              <path d="M8 20h8M12 16v4" />
+            </svg>
+            <span>Clients</span>
+          </button>
+          <button type="button" data-tab="builder">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12" />
+              <path d="M7 10l5 5 5-5" />
+              <path d="M4 21h16" />
+            </svg>
+            <span>Builder</span>
+          </button>
+        </nav>
+      </aside>
 
-      <section class="panel build-panel">
-        <h2>Créer un client</h2>
-        <p class="hint">
-          Compile <code>client/main.c</code> sur le serveur, avec l’adresse et le port
-          indiqués comme serveur par défaut, puis télécharge l’exécutable Windows.
-        </p>
-        <form id="build-form" class="build-form">
-          <label>
-            <span>Adresse du serveur</span>
-            <input
-              id="build-host"
-              type="text"
-              placeholder="192.168.1.10"
-              autocomplete="off"
-              required
-            />
-          </label>
-          <label class="port">
-            <span>Port</span>
-            <input id="build-port" type="number" min="1" max="65535" value="3000" required />
-          </label>
-          <button type="submit" id="build-btn">Compiler le client</button>
-        </form>
-        <p class="feedback" id="build-feedback"></p>
-      </section>
-    </main>
+      <main class="content">
+        <header class="content-header">
+          <h1 id="page-title">Dashboard</h1>
+          <div class="live" id="live">
+            <span class="dot"></span>
+            <span id="live-text">Connexion…</span>
+          </div>
+        </header>
+
+        <!-- Onglet Dashboard -->
+        <section class="tab active" id="tab-dashboard">
+          <div class="stats">
+            <div class="stat">
+              <div class="label">Clients connectés</div>
+              <div class="value ok" id="stat-online">0</div>
+            </div>
+            <div class="stat">
+              <div class="label">Hors ligne</div>
+              <div class="value" id="stat-offline">0</div>
+            </div>
+            <div class="stat">
+              <div class="label">Total</div>
+              <div class="value" id="stat-total">0</div>
+            </div>
+            <div class="stat">
+              <div class="label">Ping moyen</div>
+              <div class="value" id="stat-ping">—</div>
+            </div>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Connectés en ce moment</h2>
+            </div>
+            <ul class="mini-list" id="dash-online"></ul>
+            <div class="empty" id="dash-empty">
+              <p>Aucun client connecté pour l’instant.</p>
+              <p class="hint">Ouvre l’onglet Builder pour créer un client, puis lance-le.</p>
+            </div>
+          </section>
+        </section>
+
+        <!-- Onglet Clients -->
+        <section class="tab" id="tab-clients">
+          <div class="summary" id="summary">Aucun client connecté</div>
+
+          <section class="panel">
+            <div class="table-wrap">
+              <table id="clients-table" hidden>
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Statut</th>
+                    <th>Utilisateur</th>
+                    <th>Système</th>
+                    <th>Provenance</th>
+                    <th>Adresse IP</th>
+                    <th>Ping</th>
+                    <th>Inactivité</th>
+                    <th>Fenêtre active</th>
+                    <th>Connexion</th>
+                  </tr>
+                </thead>
+                <tbody id="clients-body"></tbody>
+              </table>
+            </div>
+
+            <div class="empty" id="empty">
+              <h2>Aucun client connecté</h2>
+              <p>Lance l’exécutable sur l’ordinateur du client :</p>
+              <code id="cmd-example">disviewer-client -server http://…</code>
+              <p class="hint">Le client apparaîtra ici automatiquement, en statut « En attente ».</p>
+            </div>
+          </section>
+        </section>
+
+        <!-- Onglet Builder -->
+        <section class="tab" id="tab-builder">
+          <section class="panel build-panel">
+            <h2>Créer un client</h2>
+            <p class="hint">
+              Compile <code>client/main.c</code> sur le serveur, avec l’adresse et le port
+              indiqués comme serveur par défaut, puis télécharge l’exécutable Windows.
+            </p>
+            <form id="build-form" class="build-form">
+              <label>
+                <span>Adresse du serveur</span>
+                <input
+                  id="build-host"
+                  type="text"
+                  placeholder="192.168.1.10"
+                  autocomplete="off"
+                  required
+                />
+              </label>
+              <label class="port">
+                <span>Port</span>
+                <input id="build-port" type="number" min="1" max="65535" value="3000" required />
+              </label>
+              <button type="submit" id="build-btn">Compiler le client</button>
+            </form>
+            <p class="feedback" id="build-feedback"></p>
+          </section>
+        </section>
+      </main>
+    </div>
 
     <script src="/app.js"></script>
   </body>

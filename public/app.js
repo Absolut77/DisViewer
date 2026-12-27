@@ -6,9 +6,27 @@ const STATUS_CLASS = {
   standby: "standby",
   offline: "offline",
 };
+const TAB_TITLES = {
+  dashboard: "Dashboard",
+  clients: "Clients",
+  builder: "Builder",
+};
 
 const liveEl = document.getElementById("live");
 const liveText = document.getElementById("live-text");
+const pageTitle = document.getElementById("page-title");
+const navButtons = document.querySelectorAll("#nav button");
+const tabs = document.querySelectorAll(".tab");
+
+/* --- Dashboard --- */
+const statOnline = document.getElementById("stat-online");
+const statOffline = document.getElementById("stat-offline");
+const statTotal = document.getElementById("stat-total");
+const statPing = document.getElementById("stat-ping");
+const dashList = document.getElementById("dash-online");
+const dashEmpty = document.getElementById("dash-empty");
+
+/* --- Clients --- */
 const summaryEl = document.getElementById("summary");
 const tableEl = document.getElementById("clients-table");
 const tbody = document.getElementById("clients-body");
@@ -19,6 +37,32 @@ cmdEl.textContent = `disviewer-client -server ${location.origin}`;
 
 let clients = [];
 let updatedAt = Date.now();
+
+/* ------------------------------------------------------------------ */
+/* Onglets                                                             */
+/* ------------------------------------------------------------------ */
+
+function showTab(name) {
+  if (!TAB_TITLES[name]) name = "dashboard";
+  for (const button of navButtons) {
+    button.classList.toggle("active", button.dataset.tab === name);
+  }
+  for (const section of tabs) {
+    section.classList.toggle("active", section.id === "tab-" + name);
+  }
+  pageTitle.textContent = TAB_TITLES[name];
+  if (location.hash !== "#" + name) {
+    history.replaceState(null, "", "#" + name);
+  }
+}
+
+for (const button of navButtons) {
+  button.addEventListener("click", () => showTab(button.dataset.tab));
+}
+
+/* ------------------------------------------------------------------ */
+/* Affichage                                                           */
+/* ------------------------------------------------------------------ */
 
 function setLive(ok, text) {
   liveEl.classList.toggle("on", ok);
@@ -147,15 +191,50 @@ function buildRow(client, now) {
   return tr;
 }
 
+function buildDashItem(client, now) {
+  const li = document.createElement("li");
+  li.append(el("strong", client.name || "Client sans nom"));
+
+  const parts = [];
+  if (client.os && client.os !== "inconnu") parts.push(client.os);
+  if (typeof client.pingMs === "number") parts.push(`${client.pingMs} ms`);
+  const idle = idleText(client, now);
+  if (idle !== "—") parts.push(idle);
+
+  li.append(el("span", parts.join(" · ") || "—", "muted"));
+  return li;
+}
+
 function render() {
   const now = Date.now();
-  const online = clients.filter((c) => c.status !== "offline").length;
-  const offline = clients.length - online;
+  const onlineClients = clients.filter((c) => c.status !== "offline");
+  const offline = clients.length - onlineClients.length;
 
+  /* Dashboard */
+  statOnline.textContent = String(onlineClients.length);
+  statOffline.textContent = String(offline);
+  statTotal.textContent = String(clients.length);
+
+  const pings = onlineClients
+    .map((c) => c.pingMs)
+    .filter((p) => typeof p === "number");
+  statPing.textContent = pings.length
+    ? `${Math.round(pings.reduce((a, b) => a + b, 0) / pings.length)} ms`
+    : "—";
+
+  dashEmpty.hidden = onlineClients.length > 0;
+  dashList.replaceChildren();
+  for (const client of onlineClients) {
+    dashList.append(buildDashItem(client, now));
+  }
+
+  /* Clients */
   if (clients.length === 0) {
     summaryEl.textContent = "Aucun client connecté";
   } else {
-    const parts = [`${online} client${online > 1 ? "s" : ""} connecté${online > 1 ? "s" : ""}`];
+    const parts = [
+      `${onlineClients.length} client${onlineClients.length > 1 ? "s" : ""} connecté${onlineClients.length > 1 ? "s" : ""}`,
+    ];
     if (offline > 0) parts.push(`${offline} hors ligne`);
     summaryEl.textContent = parts.join(" · ");
   }
@@ -193,8 +272,11 @@ function connect() {
 
 connect();
 setInterval(render, 1000);
+showTab(location.hash.slice(1) || "dashboard");
 
-/* ---------- Créer un client ---------- */
+/* ------------------------------------------------------------------ */
+/* Builder                                                             */
+/* ------------------------------------------------------------------ */
 
 const buildForm = document.getElementById("build-form");
 const buildHost = document.getElementById("build-host");
