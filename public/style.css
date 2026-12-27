@@ -110,6 +110,7 @@ main {
 
 table {
   width: 100%;
+  min-width: 1080px;
   border-collapse: collapse;
   font-size: 0.95rem;
 }
@@ -117,7 +118,7 @@ table {
 th,
 td {
   text-align: left;
-  padding: 0.9rem 1rem;
+  padding: 0.85rem 0.9rem;
   white-space: nowrap;
 }
 
@@ -149,6 +150,34 @@ td .id {
   color: var(--muted);
   font-size: 0.78rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+td .sub {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+td.caption {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.geo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.flag {
+  width: 20px;
+  height: 15px;
+  border-radius: 2px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
 .badge {

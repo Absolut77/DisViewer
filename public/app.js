@@ -18,6 +18,7 @@ const cmdEl = document.getElementById("cmd-example");
 cmdEl.textContent = `disviewer-client -server ${location.origin}`;
 
 let clients = [];
+let updatedAt = Date.now();
 
 function setLive(ok, text) {
   liveEl.classList.toggle("on", ok);
@@ -25,6 +26,7 @@ function setLive(ok, text) {
 }
 
 function formatDuration(seconds) {
+  seconds = Math.floor(seconds);
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
@@ -50,8 +52,39 @@ function el(tag, text, className) {
   return node;
 }
 
+function buildGeoCell(client) {
+  const td = document.createElement("td");
+  const wrap = el("span", "", "geo");
+
+  if (client.countryCode) {
+    const img = document.createElement("img");
+    img.className = "flag";
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.src = `https://flagcdn.com/24x18/${encodeURIComponent(client.countryCode.toLowerCase())}.png`;
+    img.addEventListener("error", () => img.remove());
+    wrap.append(img);
+  }
+
+  let label = client.country;
+  if (!label) label = client.status === "offline" ? "—" : "Recherche…";
+  wrap.append(el("span", label));
+  td.append(wrap);
+  return td;
+}
+
+function idleText(client, now) {
+  if (client.status === "offline") return "—";
+  if (typeof client.idleSeconds !== "number" || client.idleSeconds < 0) return "—";
+  const idle = client.idleSeconds + (now - updatedAt) / 1000;
+  if (idle < 3) return "Actif";
+  return `inactif depuis ${formatDuration(idle)}`;
+}
+
 function buildRow(client, now) {
   const tr = document.createElement("tr");
+  const online = client.status !== "offline";
 
   const tdClient = document.createElement("td");
   tdClient.append(
@@ -68,16 +101,49 @@ function buildRow(client, now) {
     )
   );
 
+  const tdUser = document.createElement("td");
+  tdUser.textContent = client.user || "—";
+
   const tdOs = document.createElement("td");
-  tdOs.textContent = client.os && client.os !== "inconnu" ? `${client.os}/${client.arch}` : "—";
+  const osName = client.os && client.os !== "inconnu" ? client.os : "—";
+  tdOs.append(el("span", osName));
+  if (client.arch) tdOs.append(el("span", client.arch, "sub"));
 
   const tdIp = document.createElement("td");
   tdIp.textContent = client.ip || "—";
 
+  const tdPing = document.createElement("td");
+  tdPing.textContent =
+    online && typeof client.pingMs === "number" ? `${client.pingMs} ms` : "—";
+
+  const tdIdle = document.createElement("td");
+  tdIdle.textContent = idleText(client, now);
+
+  const tdCaption = document.createElement("td");
+  tdCaption.className = "caption";
+  if (online) {
+    const caption = client.caption || "Inconnu";
+    tdCaption.textContent = caption;
+    tdCaption.title = caption;
+  } else {
+    tdCaption.textContent = "—";
+  }
+
   const tdSince = document.createElement("td");
   tdSince.textContent = formatConnection(client, now);
 
-  tr.append(tdClient, tdStatus, tdOs, tdIp, tdSince);
+  tr.append(
+    tdClient,
+    tdStatus,
+    tdUser,
+    tdOs,
+    buildGeoCell(client),
+    tdIp,
+    tdPing,
+    tdIdle,
+    tdCaption,
+    tdSince
+  );
   return tr;
 }
 
@@ -117,6 +183,7 @@ function connect() {
     }
     if (msg.type === "clients" && Array.isArray(msg.clients)) {
       clients = msg.clients;
+      updatedAt = Date.now();
       render();
     }
   };

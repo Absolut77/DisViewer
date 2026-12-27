@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const KEEPALIVE_MS = 20000;
+const GEO_TIMEOUT_MS = 4000;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -13,21 +14,128 @@ const MIME = {
   ".js": "text/javascript; charset=utf-8",
 };
 
-// id -> { id, name, os, arch, ip, status, connectedAt, lastSeen }
+// id -> { id, name, os, arch, user, ip, country, countryCode, status,
+//         pingMs, idleSeconds, caption, connectedAt, lastSeen, statusUpdatedAt }
 const clients = new Map();
-// id -> { res, ping } : flux ouvert par chaque client exécutable
+// id -> { res, ping } : flux ouvert par chaque client executable
 const clientStreams = new Map();
 // flux ouverts par les navigateurs (interface)
 const dashboards = new Set();
+// ip -> { country, countryCode } (resultats reussis seulement)
+const geoCache = new Map();
+
+/* ---------------------------- Outils ---------------------------- */
+
+function cleanText(value, fallback, max) {
+  if (typeof value !== "string") return fallback;
+  const v = value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+  return v || fallback;
+}
+
+function cleanIp(address) {
+  if (!address) return "inconnu";
+  if (address === "::1") return "127.0.0.1";
+  return address.replace(/^::ffff:/, "");
+}
+
+function isPrivateIp(ip) {
+  if (!ip || ip === "inconnu") return true;
+  if (ip === "127.0.0.1" || ip === "::1") return true;
+  if (ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("169.254.")) return true;
+  if (ip.startsWith("172.")) {
+    const second = Number(ip.split(".")[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  if (ip.startsWith("fe80:") || /^f[cd]/i.test(ip)) return true; // IPv6 local
+  return false;
+}
+
+/* ------------------------- Geolocalisation ---------------------- */
+
+function lookupGeo(ip, onResult) {
+  if (isPrivateIp(ip)) {
+    onResult({ country: "Réseau local", countryCode: "" });
+    return;
+  }
+  if (geoCache.has(ip)) {
+    onResult(geoCache.get(ip));
+    return;
+  }
+
+  let done = false;
+  const finish = (result, cache) => {
+    if (done) return;
+    done = true;
+    if (cache) geoCache.set(ip, result);
+    onResult(result);
+  };
+
+  const req = http.get(
+    `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,countryCode&lang=fr`,
+    { timeout: GEO_TIMEOUT_MS },
+    (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        body += chunk;
+        if (body.length > 8192) req.destroy();
+      });
+      res.on("end", () => {
+        let result = { country: "Inconnu", countryCode: "" };
+        try {
+          const data = JSON.parse(body);
+          if (data && data.status === "success" && typeof data.country === "string") {
+            result = {
+              country: data.country.slice(0, 60),
+              countryCode: String(data.countryCode || "").slice(0, 2).toUpperCase(),
+            };
+          }
+        } catch {
+          /* reponse illisible : on garde Inconnu */
+        }
+        finish(result, result.country !== "Inconnu");
+      });
+    }
+  );
+  req.on("timeout", () => req.destroy());
+  req.on("error", () => finish({ country: "Inconnu", countryCode: "" }, false));
+}
+
+/* --------------------------- Clients ---------------------------- */
 
 function publicClients() {
-  return [...clients.values()].sort((a, b) => {
-    const aOff = a.status === "offline" ? 1 : 0;
-    const bOff = b.status === "offline" ? 1 : 0;
-    if (aOff !== bOff) return aOff - bOff;
-    if (aOff === 1) return (b.lastSeen || "").localeCompare(a.lastSeen || "");
-    return a.name.localeCompare(b.name);
-  });
+  const nowMs = Date.now();
+  return [...clients.values()]
+    .map((c) => {
+      const online = c.status !== "offline";
+      let idleSeconds = c.idleSeconds;
+      if (online && typeof idleSeconds === "number" && idleSeconds >= 0 && c.statusUpdatedAt) {
+        idleSeconds += Math.max(0, Math.floor((nowMs - Date.parse(c.statusUpdatedAt)) / 1000));
+      }
+      return {
+        id: c.id,
+        name: c.name,
+        os: c.os,
+        arch: c.arch,
+        user: c.user || "",
+        ip: c.ip,
+        country: c.country || "",
+        countryCode: c.countryCode || "",
+        status: c.status,
+        pingMs: online && typeof c.pingMs === "number" ? c.pingMs : null,
+        idleSeconds: online && typeof idleSeconds === "number" ? idleSeconds : -1,
+        caption: online ? c.caption || "" : "",
+        connectedAt: c.connectedAt,
+        lastSeen: c.lastSeen,
+      };
+    })
+    .sort((a, b) => {
+      const aOff = a.status === "offline" ? 1 : 0;
+      const bOff = b.status === "offline" ? 1 : 0;
+      if (aOff !== bOff) return aOff - bOff;
+      if (aOff === 1) return (b.lastSeen || "").localeCompare(a.lastSeen || "");
+      return a.name.localeCompare(b.name);
+    });
 }
 
 function sendEvent(res, payload) {
@@ -41,18 +149,6 @@ function broadcastClients() {
     serverTime: new Date().toISOString(),
   };
   for (const res of dashboards) sendEvent(res, payload);
-}
-
-function cleanText(value, fallback, max) {
-  if (typeof value !== "string") return fallback;
-  const v = value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
-  return v || fallback;
-}
-
-function cleanIp(address) {
-  if (!address) return "inconnu";
-  if (address === "::1") return "127.0.0.1";
-  return address.replace(/^::ffff:/, "");
 }
 
 function openStream(req, res) {
@@ -69,35 +165,43 @@ function openStream(req, res) {
   }
 }
 
-// ---- Client exécutable : ouvre un flux et reste connecté. ----
-// Tant que le flux est ouvert, le client est "en attente" (standby).
+/* ---- Client executable : ouvre un flux et reste connecte. ---- */
 function handleClientStream(req, res, params) {
   openStream(req, res);
 
   let id = cleanText(params.get("id"), "", 64).replace(/[^a-zA-Z0-9_-]/g, "");
   if (!id) id = crypto.randomBytes(8).toString("hex");
   const name = cleanText(params.get("name"), "Client sans nom", 60);
-  const os = cleanText(params.get("os"), "inconnu", 24);
+  const os = cleanText(params.get("os"), "inconnu", 40);
   const arch = cleanText(params.get("arch"), "inconnu", 24);
   const ip = cleanIp(req.socket.remoteAddress);
   const now = new Date().toISOString();
 
-  // Reconnexion du même client : on ferme l'ancien flux.
   const previous = clientStreams.get(id);
   if (previous) {
     clearInterval(previous.ping);
     previous.res.end();
   }
 
+  const old = clients.get(id);
+  const sameIp = old && old.ip === ip;
+
   const client = {
     id,
     name,
     os,
     arch,
+    user: sameIp ? old.user || "" : "",
     ip,
+    country: sameIp ? old.country || "" : "",
+    countryCode: sameIp ? old.countryCode || "" : "",
     status: "standby",
+    pingMs: null,
+    idleSeconds: -1,
+    caption: "",
     connectedAt: now,
     lastSeen: now,
+    statusUpdatedAt: null,
   };
   clients.set(id, client);
 
@@ -108,9 +212,16 @@ function handleClientStream(req, res, params) {
   sendEvent(res, { type: "hello", id, status: "standby", serverTime: now });
   broadcastClients();
 
+  lookupGeo(ip, (geo) => {
+    const current = clients.get(id);
+    if (!current || current.ip !== ip) return;
+    current.country = geo.country;
+    current.countryCode = geo.countryCode;
+    broadcastClients();
+  });
+
   res.on("close", () => {
     clearInterval(ping);
-    // Si une nouvelle connexion a déjà pris le relais, on ne touche à rien.
     if (clientStreams.get(id) !== stream) return;
     clientStreams.delete(id);
     const current = clients.get(id);
@@ -122,7 +233,41 @@ function handleClientStream(req, res, params) {
   });
 }
 
-// ---- Interface : flux d'événements pour les navigateurs. ----
+/* ---- Infos envoyees par le client toutes les 2 s. ---- */
+function handleClientStatus(req, res, params) {
+  const id = cleanText(params.get("id"), "", 64);
+  const client = clients.get(id);
+
+  if (!client || !clientStreams.has(id)) {
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "client inconnu ou hors ligne" }));
+    return;
+  }
+
+  const user = cleanText(params.get("user"), "", 40);
+  const caption = cleanText(params.get("caption"), "", 120);
+  const idleRaw = Number.parseInt(params.get("idle") || "", 10);
+  const pingRaw = Number.parseInt(params.get("ping") || "", 10);
+
+  if (user) client.user = user;
+  client.caption = caption;
+  client.idleSeconds =
+    Number.isFinite(idleRaw) && idleRaw >= 0 ? Math.min(idleRaw, 30 * 24 * 3600) : -1;
+  if (Number.isFinite(pingRaw) && pingRaw >= 0 && pingRaw <= 60000) {
+    client.pingMs = pingRaw;
+  }
+  client.statusUpdatedAt = new Date().toISOString();
+
+  broadcastClients();
+
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end('{"ok":true}');
+}
+
+/* ---- Interface : flux d'evenements pour les navigateurs. ---- */
 function handleDashboardStream(req, res) {
   openStream(req, res);
   dashboards.add(res);
@@ -170,6 +315,7 @@ const server = http.createServer((req, res) => {
   const pathname = url.pathname;
 
   if (pathname === "/api/client/stream") return handleClientStream(req, res, url.searchParams);
+  if (pathname === "/api/client/status") return handleClientStatus(req, res, url.searchParams);
   if (pathname === "/api/events") return handleDashboardStream(req, res);
   if (pathname === "/api/clients") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });

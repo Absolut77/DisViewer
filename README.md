@@ -26,16 +26,15 @@ gcc -Os -s -o disviewer-client.exe main.c -lwinhttp
 Linux / macOS :
 
 ```bash
-cc -Os -s -o disviewer-client main.c
+cc -Os -s -pthread -o disviewer-client main.c
 ```
 
-Résultat : un seul fichier d'environ 15 Ko sur Windows, 18 Ko sur Linux.
+Résultat : un seul fichier d'environ 17 Ko sur Windows, 19 Ko sur Linux.
 L'exécutable Windows n'utilise que des fichiers déjà présents dans Windows 10/11
-(`WINHTTP.dll`, `KERNEL32.dll`, le runtime C universel). Rien d'autre à
-installer sur l'ordinateur cible.
+(`WINHTTP.dll`, `USER32.dll`, `KERNEL32.dll`, le runtime C universel). Rien
+d'autre à installer sur l'ordinateur cible.
 
-Le client utilise WinHTTP sous Windows, et les sockets sous Linux/macOS.
-Il fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
+Le client fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
 
 ## Lancer le client
 
@@ -50,9 +49,29 @@ Le client se connecte, passe en statut « En attente » et reste connecté.
 Si la connexion tombe, il réessaie toutes les 2 secondes.
 `Ctrl+C` arrête le client.
 
+## Infos affichées dans l'interface
+
+- **Client** : nom de l'ordinateur (ou `-name`) et identifiant.
+- **Statut** : En attente / Hors ligne.
+- **Utilisateur** : compte Windows de la personne.
+- **Système** : Windows 11, Windows 10, Windows 8.1, Windows 8, Windows 7,
+  Linux, macOS, avec l'architecture (amd64, arm64…).
+- **Provenance** : pays déduit de l'adresse IP, avec son drapeau.
+  Les adresses locales (127.0.0.1, 192.168.x.x, 10.x.x.x…) sont marquées
+  « Réseau local ». Pour les adresses publiques, le serveur interroge le
+  service gratuit ip-api.com : il faut donc Internet sur la machine du serveur.
+- **Adresse IP** : adresse du client vue par le serveur.
+- **Ping** : temps d'aller-retour de la requête de statut, en millisecondes.
+- **Inactivité** : temps depuis la dernière action souris ou clavier (Windows seulement).
+- **Fenêtre active** : titre de la fenêtre au premier plan (Windows seulement).
+  Affiche « Inconnu » si le programme est protégé (lancé en administrateur).
+- **Connexion** : durée depuis la connexion, ou depuis la déconnexion.
+
 ## Comment ça marche
 
 - Le client ouvre une requête HTTP permanente vers `/api/client/stream`.
+- Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
+  d'utilisateur, le temps d'inactivité, la fenêtre active et le ping mesuré.
 - Le serveur envoie les événements au format SSE (texte simple).
 - L'interface du navigateur écoute `/api/events` et se met à jour en direct.
 - Si le flux d'un client se ferme, son statut passe à « Hors ligne ».
