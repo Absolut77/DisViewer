@@ -82,6 +82,7 @@ int client_init(const Options *o) {
     if (!parse_server_url(o->server, g_client.host, sizeof g_client.host, &g_client.port)) return 0;
     to_wide(g_client.host, g_client.whost, 256);
     to_wide(o->server, g_client.w_server, 512);
+    snprintf(g_client.server, sizeof g_client.server, "%s", o->server);
 
     if (o->name && *o->name) {
         snprintf(name, sizeof name, "%s", o->name);

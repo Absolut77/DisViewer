@@ -49,6 +49,12 @@ int main(int argc, char **argv) {
     }
 
     GetModuleFileNameW(NULL, g_client.exe_path, MAX_PATH);
+    {
+        /* Ancien executable laisse par une mise a jour : on l'efface. */
+        wchar_t wold[MAX_PATH + 8];
+        swprintf(wold, MAX_PATH + 8, L"%ls.old", g_client.exe_path);
+        DeleteFileW(wold);
+    }
 
     if (o.watchdog_pid > 0) return watchdog_run((DWORD)o.watchdog_pid);
 

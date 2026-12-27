@@ -5,9 +5,12 @@
 #define WM_STATUS_MSG (WM_APP + 2)
 #define WM_PING_MSG (WM_APP + 3)
 #define WM_ORDER_MSG (WM_APP + 4)
+#define WM_ACTION_MSG (WM_APP + 5)
+#define WM_CONSENT_MSG (WM_APP + 6)
 
 #define ID_BTN_QUIT 101
 #define ID_BTN_PERSIST 102
+#define ID_BTN_STOP 103
 #define ID_TRAY_OPEN 201
 #define ID_TRAY_QUIT 202
 
@@ -17,7 +20,9 @@ static const wchar_t *RUN_VALUE = L"DisViewer";
 static HINSTANCE g_hinst = NULL;
 static HWND g_hwnd = NULL;
 static HWND g_status_label = NULL;
+static HWND g_action_label = NULL;
 static HWND g_btn_persist = NULL;
+static HWND g_btn_stop = NULL;
 static HFONT g_font = NULL;
 static HFONT g_font_bold = NULL;
 static NOTIFYICONDATAW g_nid;
@@ -25,6 +30,8 @@ static int g_tray_added = 0;
 static int g_conn_state = STATUS_CONNECTING;
 static int g_last_ping = -1;
 static int g_persist_enabled = 0;
+static int g_action_active = 0;
+static wchar_t g_action_text[128];
 static HANDLE g_watchdog = NULL;
 
 /* ---- Arguments a repasser au client pour le relancer. ---- */
@@ -225,6 +232,44 @@ void ui_show_message(const char *utf8) {
     }
 }
 
+/* Demande l'accord de la personne au poste (appelable depuis un autre thread).
+ * Rend 1 si la personne accepte, 0 sinon (ou si la fenetre est absente). */
+int ui_ask_consent(const char *utf8) {
+    wchar_t *copy;
+    size_t len;
+    LRESULT r;
+
+    if (!g_hwnd || !utf8 || !*utf8) return 0;
+    len = strlen(utf8) + 1;
+    copy = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, len * sizeof(wchar_t));
+    if (!copy) return 0;
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, copy, (int)len) <= 0) {
+        HeapFree(GetProcessHeap(), 0, copy);
+        return 0;
+    }
+    r = SendMessageW(g_hwnd, WM_CONSENT_MSG, 0, (LPARAM)copy);
+    HeapFree(GetProcessHeap(), 0, copy);
+    return r == IDYES;
+}
+
+/* Affiche ou masque le bandeau et le bouton « Arreter l'action ». */
+void ui_action_state(int active, const char *utf8_label) {
+    wchar_t *label = NULL;
+
+    if (!g_hwnd) return;
+    if (active && utf8_label && *utf8_label) {
+        size_t n = strlen(utf8_label) + 1;
+        label = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, n * sizeof(wchar_t));
+        if (label && MultiByteToWideChar(CP_UTF8, 0, utf8_label, -1, label, (int)n) <= 0) {
+            HeapFree(GetProcessHeap(), 0, label);
+            label = NULL;
+        }
+    }
+    if (!PostMessageW(g_hwnd, WM_ACTION_MSG, (WPARAM)(active ? 1 : 0), (LPARAM)label)) {
+        if (label) HeapFree(GetProcessHeap(), 0, label);
+    }
+}
+
 static void show_main_window(void) {
     ShowWindow(g_hwnd, SW_RESTORE);
     SetForegroundWindow(g_hwnd);
@@ -272,6 +317,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_BTN_PERSIST:
                     toggle_persistence();
                     return 0;
+                case ID_BTN_STOP:
+                    actions_stop_all();
+                    return 0;
                 case ID_TRAY_OPEN:
                     show_main_window();
                     return 0;
@@ -318,6 +366,44 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_ACTION_MSG: {
+            wchar_t *label = (wchar_t *)lp;
+            g_action_active = (int)wp;
+            g_action_text[0] = 0;
+            if (label) {
+                wcsncpy(g_action_text, label, 127);
+                g_action_text[127] = 0;
+                HeapFree(GetProcessHeap(), 0, label);
+            }
+            if (g_btn_stop) {
+                ShowWindow(g_btn_stop, g_action_active ? SW_SHOW : SW_HIDE);
+                EnableWindow(g_btn_stop, g_action_active);
+            }
+            if (g_action_label) {
+                wchar_t text[160];
+                swprintf(text, 160, L"● %ls", g_action_text);
+                SetWindowTextW(g_action_label, g_action_active ? text : L"");
+                ShowWindow(g_action_label, g_action_active ? SW_SHOW : SW_HIDE);
+            }
+            if (g_action_active && g_action_text[0]) {
+                /* L'action doit rester visible : on montre la fenetre et une bulle. */
+                show_main_window();
+                tray_balloon(g_action_text);
+            }
+            return 0;
+        }
+        case WM_CONSENT_MSG: {
+            wchar_t *text = (wchar_t *)lp;
+            LRESULT answer = IDNO;
+            if (text) {
+                HWND owner = IsWindowVisible(hwnd) ? hwnd : NULL;
+                SetForegroundWindow(hwnd);
+                answer = MessageBoxW(owner, text, L"DisViewer — autorisation",
+                                     (UINT)(MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND |
+                                            (owner ? 0 : MB_TOPMOST)));
+            }
+            return answer;
+        }
         case WM_POWERBROADCAST:
             /* Retour de veille : on se reconnecte tout de suite. */
             if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND ||
@@ -347,7 +433,7 @@ int ui_init(void) {
     HWND title;
     HWND btn_quit;
     int w = 400;
-    int h = 210;
+    int h = 250;
     int sx;
     int sy;
 
@@ -383,15 +469,25 @@ int ui_init(void) {
                                      20, 52, 360, 24, g_hwnd, NULL, g_hinst, NULL);
     SendMessageW(g_status_label, WM_SETFONT, (WPARAM)g_font, TRUE);
 
+    g_action_label = CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 20, 82, 360, 22, g_hwnd, NULL,
+                                     g_hinst, NULL);
+    SendMessageW(g_action_label, WM_SETFONT, (WPARAM)g_font, TRUE);
+
     btn_quit = CreateWindowExW(0, L"BUTTON", L"Quitter et fermer",
-                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 20, 120, 150, 34,
+                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 20, 118, 150, 34,
                                g_hwnd, (HMENU)(INT_PTR)ID_BTN_QUIT, g_hinst, NULL);
     SendMessageW(btn_quit, WM_SETFONT, (WPARAM)g_font, TRUE);
 
     g_btn_persist = CreateWindowExW(0, L"BUTTON", L"Mode persistance",
-                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 185, 120,
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 185, 118,
                                     195, 34, g_hwnd, (HMENU)(INT_PTR)ID_BTN_PERSIST, g_hinst, NULL);
     SendMessageW(g_btn_persist, WM_SETFONT, (WPARAM)g_font, TRUE);
+
+    g_btn_stop = CreateWindowExW(0, L"BUTTON", L"Arrêter l'action",
+                                 WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 20, 160, 360, 34, g_hwnd,
+                                 (HMENU)(INT_PTR)ID_BTN_STOP, g_hinst, NULL);
+    SendMessageW(g_btn_stop, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
+    ShowWindow(g_btn_stop, SW_HIDE);
 
     g_persist_enabled = reg_persist_present();
     update_persist_button();

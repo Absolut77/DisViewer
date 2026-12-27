@@ -5,3 +5,5 @@ disviewer.zip
 compiler/*
 !compiler/README.txt
 apercu-*.png
+
+data/

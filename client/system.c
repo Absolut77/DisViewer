@@ -14,6 +14,11 @@ void to_wide(const char *src, wchar_t *dst, int dstlen) {
     if (MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dstlen) <= 0) dst[0] = 0;
 }
 
+void wide_to_utf8(const wchar_t *src, char *out, size_t outlen) {
+    if (!outlen) return;
+    if (!src || WideCharToMultiByte(CP_UTF8, 0, src, -1, out, (int)outlen, NULL, NULL) <= 0) out[0] = 0;
+}
+
 static void copy_lower(const char *in, char *out, size_t outlen) {
     size_t i = 0;
     for (; in[i] && i + 1 < outlen; i++) {
@@ -78,6 +83,63 @@ void get_os_name(char *out, size_t outlen) {
         }
     }
     snprintf(out, outlen, "Windows");
+}
+
+/* Numero de construction de Windows (0 si indisponible). */
+int get_os_build(void) {
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    OsVersionInfoW info;
+    memset(&info, 0, sizeof info);
+    info.dwOSVersionInfoSize = sizeof info;
+    if (ntdll) {
+        RtlGetVersionFn fn = (RtlGetVersionFn)(void *)GetProcAddress(ntdll, "RtlGetVersion");
+        if (fn && fn(&info) == 0) return (int)info.dwBuildNumber;
+    }
+    return 0;
+}
+
+/* Charge du processeur en pourcentage (0 a 100), -1 si indisponible.
+ * Calculee entre deux appels. */
+int get_cpu_percent(void) {
+    static int has_prev = 0;
+    static ULONGLONG prev_idle = 0, prev_kernel = 0, prev_user = 0;
+    FILETIME idle, kernel, user;
+    ULONGLONG i, k, u, di, dk, du, total;
+
+    if (!GetSystemTimes(&idle, &kernel, &user)) return -1;
+    i = ((ULONGLONG)idle.dwHighDateTime << 32) | idle.dwLowDateTime;
+    k = ((ULONGLONG)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime;
+    u = ((ULONGLONG)user.dwHighDateTime << 32) | user.dwLowDateTime;
+    if (!has_prev) {
+        prev_idle = i;
+        prev_kernel = k;
+        prev_user = u;
+        has_prev = 1;
+        return 0;
+    }
+    di = i - prev_idle;
+    dk = k - prev_kernel;
+    du = u - prev_user;
+    prev_idle = i;
+    prev_kernel = k;
+    prev_user = u;
+    total = dk + du;
+    if (total == 0) return 0;
+    if (di > total) di = total;
+    return (int)(((total - di) * 100 + total / 2) / total);
+}
+
+/* Memoire vive utilisee et totale, en Mo (0 si indisponible). */
+void get_mem_mb(unsigned long *used, unsigned long *total) {
+    MEMORYSTATUSEX ms;
+    ms.dwLength = sizeof ms;
+    if (!GlobalMemoryStatusEx(&ms)) {
+        *used = 0;
+        *total = 0;
+        return;
+    }
+    *total = (unsigned long)(ms.ullTotalPhys / (1024 * 1024));
+    *used = (unsigned long)((ms.ullTotalPhys - ms.ullAvailPhys) / (1024 * 1024));
 }
 
 /* Secondes depuis la derniere action souris/clavier. -1 si indisponible. */

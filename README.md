@@ -26,11 +26,15 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
 - `client/` : le code source du client C, en plusieurs fichiers :
   `client.h` (types et prototypes communs), `main.c` (point d'entrée),
   `config.c` (options, adresse, identité), `system.c` (infos Windows et
-  utilitaires), `net.c` (WinHTTP, flux, statut), `ui.c` (fenêtre, icône,
-  persistance, processus surveillant).
+  utilitaires), `net.c` (WinHTTP, flux, statut, rapports), `actions.c`
+  (ordres : listes, fichiers, terminal, écran, mise à jour),
+  `ui.c` (fenêtre, icône, persistance, processus surveillant, accord).
 - `compiler/` : le compilateur local qui sert à créer les clients
   (il faut y décompresser w64devkit, voir `compiler/README.txt`).
   Ce dossier n'est pas envoyé sur GitHub.
+- `data/` (créé au premier démarrage, hors GitHub) : `notes.json` (notes
+  internes), `audit.log` (journal des actions), `update-key.pem` (clé privée
+  de signature des mises à jour).
 
 ## Créer un client depuis l'interface
 
@@ -66,9 +70,35 @@ Une barre à gauche donne accès à trois onglets :
   tous les clients cochés) et « Tout décocher ».
   Un double-clic sur une ligne, ou un clic droit puis « Ouvrir le client »,
   affiche la fenêtre d'interactions du client (à fermer avec la croix en
-  haut à droite ou le bouton « Fermer » en bas). Section **Main** : un
-  message à envoyer ; il s'affiche dans une boîte de dialogue Windows sur
-  chaque poste client concerné.
+  haut à droite ou le bouton « Fermer » en bas). En haut : « Reconnecter »
+  (relance la connexion de l'agent) et « Mettre à jour » (mise à jour
+  signée, voir plus bas). Pour un seul client, la fenêtre a des onglets :
+  - **Message** : un message à envoyer ; il s'affiche dans une boîte de
+    dialogue Windows sur le poste.
+  - **Système** : charge processeur et mémoire vive en direct (jauges et
+    courbe des 60 derniers relevés, un point toutes les 2 s) et infos du
+    poste (version de Windows, processeur, cœurs, mémoire, IP locale, MAC,
+    démarré depuis, résolution, domaine, disques).
+  - **Processus**, **Services**, **Démarrage**, **Réseau** : listes en
+    lecture seule, avec un bouton « Actualiser ». Réseau = connexions TCP et
+    UDP (IPv4) avec le processus propriétaire. Démarrage = clés Run du
+    registre et dossiers Démarrage.
+  - **Fichiers** : parcourir un dossier du poste, télécharger un fichier
+    (bouton « Télécharger ») ou envoyer un fichier (max 3 Mo) dans le
+    dossier affiché. Chaque lecture ou écriture demande l'accord de la
+    personne au poste.
+  - **Écran** : image de l'écran du poste (800 px de large, une image par
+    seconde, image seule sans contrôle souris ni clavier). La personne au
+    poste doit accepter ; un bandeau et un bouton « Arrêter l'action »
+    apparaissent sur son écran.
+  - **Terminal** : exécuter une commande (`cmd.exe /c`) et voir la sortie
+    (64 Ko et 15 s maximum). La personne au poste doit accepter ; la
+    commande est visible et journalisée.
+  - **Notes** : note interne sur le poste (enregistrée côté serveur).
+  - **Journal** : dernières actions envoyées à ce client et réponses de la
+    personne au poste.
+  Pour plusieurs clients cochés, la fenêtre garde le message groupé et
+  « Reconnecter ».
 - **Builder** : création du client (adresse, port, mutex avec bouton
   « Générer », compilation, téléchargement de l'exécutable Windows).
 
@@ -81,24 +111,48 @@ Pages et points d'entrée :
 - `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
 - `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
 - `POST /api/client/command` : met un ordre en attente pour un ou plusieurs
-  clients connectés (`{"ids": [...], "action": "message", "text": ...}`, ou
-  `id` seul) ; réponse `{"ok": true, "sent": [...], "offline": [...]}`. Chaque
-  client reçoit l'ordre dans la réponse de son prochain statut (toutes les 2 s).
-- `GET /api/clients` : liste des clients au format JSON.
+  clients connectés ; réponse `{"ok": true, "sent": [...], "offline": [...]}`.
+  Chaque client reçoit l'ordre dans la réponse de son prochain statut
+  (toutes les 2 s). Actions :
+  - `message` : `text`
+  - `collect` : `kind` = `info`, `procs`, `svc`, `startup`, `net`, `files`
+    (`path` pour `files`)
+  - `reconnect`
+  - `fileget` : `path` (lecture d'un fichier sur le poste, max 3 Mo)
+  - `shell` : `text` (commande, 64 Ko et 15 s maximum)
+  - `screen` : `state` = `start` ou `stop`
+  - `update` (mise à jour signée)
+- `POST /api/client/report?id=&kind=&name=` : un client envoie un rapport
+  (collecte, sortie de commande, fichier, image BMP, avis). Dernier rapport
+  gardé par client et par type.
+- `GET /api/client/report?id=&kind=` : récupère le dernier rapport.
+- `POST /api/client/fileput?id=&dir=&name=` : envoie un fichier (corps brut,
+  max 3 Mo) vers le poste ; le client le télécharge avec
+  `GET /api/client/download?token=...` après accord de la personne au poste.
+- `GET /api/client/note?id=` et `POST /api/client/note` : note interne.
+- `GET /api/client/audit?id=` : journal des actions de ce client.
+- `GET /api/client/update?id=&server=&mutex=` : compile un client pour le
+  serveur et le mutex du poste, signe l'exécutable et renvoie
+  `[signature RSA 256 octets][exécutable]`.
+- `GET /api/clients` : liste des clients au format JSON (dont `cpuPercent`,
+  `memUsedMb`, `memTotalMb`).
 
 ## Compiler le client (Windows uniquement)
 
 Il faut le compilateur w64devkit (gcc pour Windows). Dans le dossier `client` :
 
 ```bat
-gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
+gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt
 ```
 
-Résultat : un seul fichier d'environ 26 Ko.
+Résultat : un seul fichier d'environ 50 Ko.
 L'exécutable n'utilise que des fichiers déjà présents dans Windows 10/11
 (`WINHTTP.dll`, `USER32.dll`, `GDI32.dll`, `SHELL32.dll`, `ADVAPI32.dll`,
-`KERNEL32.dll`, le runtime C universel). Rien d'autre à installer sur
-l'ordinateur cible.
+`IPHLPAPI.dll`, `BCRYPT.dll`, `KERNEL32.dll`, le runtime C universel).
+Rien d'autre à installer sur l'ordinateur cible.
+
+Les clients créés par le Builder reçoivent à la compilation la clé publique
+de mise à jour (`data/update-key.pem` côté serveur n'est jamais envoyée).
 
 Le client fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
 
@@ -135,6 +189,40 @@ La croix de la fenêtre quitte le client, comme le bouton « Quitter et fermer �
 Au retour de veille de l'ordinateur, le client se reconnecte immédiatement,
 sans attendre.
 
+## Accord de la personne au poste et journal
+
+Les actions sensibles demandent l'accord de la personne devant l'ordinateur :
+lecture ou écriture de fichiers, commandes à distance, partage d'écran et
+mise à jour. L'accord est demandé par une boîte de dialogue Windows au premier
+plan, avec « Non » par défaut. Il est redemandé à chaque nouvelle session
+(reconnexion ou redémarrage du client) et reste valable pour la session en
+cours. Un refus est envoyé au journal et l'action n'est pas faite.
+
+Pendant un partage d'écran ou une commande, la fenêtre du client s'affiche
+avec la mention « Partage d'écran en cours » ou « Commande à distance en
+cours » et un bouton **Arrêter l'action** : il arrête l'action en cours et
+annule les accords de la session. « Quitter et fermer » arrête tout.
+
+Chaque demande et chaque réponse sont inscrites :
+- dans le journal local du poste : `%LOCALAPPDATA%\DisViewer\journal.log` ;
+- dans le journal du serveur : `data/audit.log`, visible dans l'onglet
+  **Journal** de la fenêtre client.
+
+## Mise à jour signée
+
+Le serveur génère au premier démarrage une clé RSA 2048
+(`data/update-key.pem`). À la demande, il compile un client pour l'adresse du
+serveur et le mutex du poste, signe l'exécutable (RSA PKCS#1 v1.5, SHA-256)
+et renvoie la signature suivie de l'exécutable. Le client vérifie la
+signature avec la clé publique intégrée à la compilation ; si elle est
+invalide, la mise à jour est refusée. Si elle est valide et acceptée par la
+personne au poste, l'ancien exécutable est renommé `.old`, le nouveau prend
+sa place et le client redémarre avec les mêmes arguments.
+
+Garde `data/update-key.pem` : sans cette clé, les clients déjà déployés ne
+peuvent plus recevoir de mise à jour. Une mise à jour n'est possible que si
+le Builder (gcc) est disponible sur le serveur.
+
 ## Infos affichées dans l'interface
 
 - **Client** : nom de l'ordinateur (ou `-name`) et identifiant.
@@ -160,13 +248,20 @@ sans attendre.
   La version de l'agent (`APP_VERSION` dans `client/client.h`) est envoyée
   dans l'adresse de ce flux, à chaque connexion.
 - Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
-  d'utilisateur, le temps d'inactivité, la fenêtre active et le ping mesuré.
+  d'utilisateur, le temps d'inactivité, la fenêtre active, le ping mesuré et
+  la charge processeur / mémoire (`cpu`, `mem`, `memtot` en Mo).
+- Les ordres autres que le message (listes, fichiers, terminal, écran,
+  mise à jour) sont exécutés par `client/actions.c`. Les résultats sont
+  renvoyés par `POST /api/client/report`.
 - Le serveur envoie les événements au format SSE (texte simple).
 - L'interface du navigateur écoute `/api/events` et se met à jour en direct.
 - Si le flux d'un client se ferme, son statut passe à « Hors ligne ».
-- Les ordres (message) sont mis en attente par le serveur, puis remis au
-  client dans la réponse de `/api/client/status` (toutes les 2 s). Le client
-  affiche le message dans une boîte de dialogue Windows.
+- Les ordres sont mis en attente par le serveur, puis remis au client dans
+  la réponse de `/api/client/status` (toutes les 2 s). Le client affiche le
+  message dans une boîte de dialogue Windows et exécute les autres ordres.
 - Les clients hors ligne depuis plus de 7 jours sont retirés de la liste.
+- Les rapports d'un client sont effacés quand il se déconnecte.
+- La mise hors tension / redémarrage du poste (étape 7 du plan) n'est pas
+  incluse dans cette version.
 - Une seule compilation du Builder tourne à la fois (sinon : réponse 429).
 - `GET /api/clients` renvoie la liste au format JSON.

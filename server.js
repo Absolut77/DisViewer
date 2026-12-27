@@ -9,7 +9,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const CLIENT_DIR = path.join(__dirname, "client");
 // Tous les fichiers source du client (le serveur les compile ensemble).
-const CLIENT_SOURCES = ["main.c", "config.c", "system.c", "net.c", "ui.c"].map((name) =>
+const CLIENT_SOURCES = ["main.c", "config.c", "system.c", "net.c", "actions.c", "ui.c"].map((name) =>
   path.join(CLIENT_DIR, name)
 );
 const COMPILER_DIR = path.join(__dirname, "compiler");
@@ -18,6 +18,26 @@ const GEO_TIMEOUT_MS = 4000;
 const BUILD_TIMEOUT_MS = 60000;
 const OFFLINE_TTL_MS = 7 * 24 * 3600 * 1000;
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
+const DATA_DIR = path.join(__dirname, "data");
+const NOTES_FILE = path.join(DATA_DIR, "notes.json");
+const AUDIT_FILE = path.join(DATA_DIR, "audit.log");
+const UPDATE_KEY_FILE = path.join(DATA_DIR, "update-key.pem");
+const UPLOAD_TTL_MS = 5 * 60 * 1000;
+const FILE_MAX_BYTES = 3 * 1024 * 1024;
+// Taille maximale d'un rapport envoye par un client (octets).
+const REPORT_LIMITS = {
+  screen: 4 * 1024 * 1024,
+  file: FILE_MAX_BYTES,
+  shell: 256 * 1024,
+  files: 512 * 1024,
+  procs: 512 * 1024,
+  svc: 512 * 1024,
+  startup: 256 * 1024,
+  info: 64 * 1024,
+  net: 512 * 1024,
+  notice: 4096,
+};
+const REPORT_DEFAULT_LIMIT = 64 * 1024;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -38,6 +58,90 @@ const geoCache = new Map();
 let buildRunning = false;
 // id -> ordres en attente de remise au client (messages, ...)
 const pendingOrders = new Map();
+// "id:kind" -> { data: Buffer, name, updatedAt } : dernier rapport recu d'un client
+const reports = new Map();
+// token -> { data: Buffer, filename, id, expiresAt } : fichiers a envoyer a un client
+const pendingUploads = new Map();
+
+/* ------------------- Donnees locales (notes, journal, cle) ------------------- */
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+let notes = {};
+try {
+  notes = JSON.parse(fs.readFileSync(NOTES_FILE, "utf8")) || {};
+} catch {
+  notes = {};
+}
+
+// Cle de signature des mises a jour (creee au premier demarrage).
+let updateKey = null;
+try {
+  updateKey = crypto.createPrivateKey(fs.readFileSync(UPDATE_KEY_FILE));
+} catch {
+  updateKey = null;
+}
+if (!updateKey) {
+  const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  updateKey = pair.privateKey;
+  fs.writeFileSync(UPDATE_KEY_FILE, pair.privateKey.export({ type: "pkcs8", format: "pem" }), {
+    mode: 0o600,
+  });
+  console.log("Clé de signature des mises à jour créée dans data/update-key.pem");
+}
+const updateJwk = crypto.createPublicKey(updateKey).export({ format: "jwk" });
+const UPDATE_N = updateJwk.n;
+const UPDATE_E = updateJwk.e;
+
+function addAudit(id, action, detail, result) {
+  const entry = {
+    time: new Date().toISOString(),
+    id,
+    action,
+    detail: String(detail || "").slice(0, 300),
+    result: String(result || "").slice(0, 60),
+  };
+  try {
+    fs.appendFileSync(AUDIT_FILE, JSON.stringify(entry) + "\n");
+  } catch {
+    /* disque indisponible : le journal serveur est ignore */
+  }
+}
+
+function readAudit(id) {
+  try {
+    const lines = fs.readFileSync(AUDIT_FILE, "utf8").trim().split("\n");
+    const out = [];
+    for (let i = lines.length - 1; i >= 0 && out.length < 60; i--) {
+      try {
+        const entry = JSON.parse(lines[i]);
+        if (entry && entry.id === id) out.push(entry);
+      } catch {
+        /* ligne abimee */
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function queueOrder(id, order) {
+  const queue = pendingOrders.get(id) || [];
+  if (queue.length >= 30) queue.shift();
+  queue.push(order);
+  pendingOrders.set(id, queue);
+}
+
+// Ecrit data/notes.json sans jamais lever d'erreur.
+function saveNotes() {
+  try {
+    fs.writeFileSync(NOTES_FILE, JSON.stringify(notes, null, 2));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /* ---------------------------- Outils ---------------------------- */
 
@@ -141,6 +245,9 @@ function publicClients() {
         pingMs: online && typeof c.pingMs === "number" ? c.pingMs : null,
         idleSeconds: online && typeof idleSeconds === "number" ? idleSeconds : -1,
         caption: online ? c.caption || "" : "",
+        cpuPercent: online && typeof c.cpuPercent === "number" ? c.cpuPercent : null,
+        memUsedMb: online && typeof c.memUsedMb === "number" ? c.memUsedMb : null,
+        memTotalMb: online && typeof c.memTotalMb === "number" ? c.memTotalMb : null,
         connectedAt: c.connectedAt,
         lastSeen: c.lastSeen,
       };
@@ -227,6 +334,12 @@ function handleClientStream(req, res, params) {
     if (!previous.res.writableEnded) previous.res.end();
   }
   pendingOrders.delete(id);
+  for (const key of [...reports.keys()]) {
+    if (key.startsWith(id + ":")) reports.delete(key);
+  }
+  for (const [token, up] of pendingUploads) {
+    if (up.id === id) pendingUploads.delete(token);
+  }
 
   const old = clients.get(id);
   const sameIp = old && old.ip === ip;
@@ -245,6 +358,9 @@ function handleClientStream(req, res, params) {
     pingMs: null,
     idleSeconds: -1,
     caption: "",
+    cpuPercent: null,
+    memUsedMb: null,
+    memTotalMb: null,
     connectedAt: now,
     lastSeen: now,
     statusUpdatedAt: null,
@@ -257,6 +373,8 @@ function handleClientStream(req, res, params) {
 
   sendEvent(res, { type: "hello", id, status: "standby", serverTime: now });
   broadcastClients();
+  // Infos systeme demandees des la connexion (lecture seule).
+  queueOrder(id, { action: "collect", kind: "info" });
 
   lookupGeo(ip, (geo) => {
     const current = clients.get(id);
@@ -271,6 +389,12 @@ function handleClientStream(req, res, params) {
     if (clientStreams.get(id) !== stream) return;
     clientStreams.delete(id);
     pendingOrders.delete(id);
+    for (const key of [...reports.keys()]) {
+      if (key.startsWith(id + ":")) reports.delete(key);
+    }
+    for (const [token, up] of pendingUploads) {
+      if (up.id === id) pendingUploads.delete(token);
+    }
     const current = clients.get(id);
     if (current) {
       current.status = "offline";
@@ -296,12 +420,30 @@ function handleClientStatus(req, res, params) {
   const idleRaw = Number.parseInt(params.get("idle") || "", 10);
   const pingRaw = Number.parseInt(params.get("ping") || "", 10);
 
+  const cpuRaw = Number.parseInt(params.get("cpu") || "", 10);
+  const memRaw = Number.parseInt(params.get("mem") || "", 10);
+  const memTotalRaw = Number.parseInt(params.get("memtot") || "", 10);
+
   if (user) client.user = user;
   client.caption = caption;
   client.idleSeconds =
     Number.isFinite(idleRaw) && idleRaw >= 0 ? Math.min(idleRaw, 30 * 24 * 3600) : -1;
   if (Number.isFinite(pingRaw) && pingRaw >= 0 && pingRaw <= 60000) {
     client.pingMs = pingRaw;
+  }
+  client.cpuPercent = Number.isFinite(cpuRaw) && cpuRaw >= 0 && cpuRaw <= 100 ? cpuRaw : null;
+  if (
+    Number.isFinite(memRaw) &&
+    memRaw >= 0 &&
+    Number.isFinite(memTotalRaw) &&
+    memTotalRaw > 0 &&
+    memRaw <= memTotalRaw + 1024
+  ) {
+    client.memUsedMb = memRaw;
+    client.memTotalMb = memTotalRaw;
+  } else {
+    client.memUsedMb = null;
+    client.memTotalMb = null;
   }
   client.statusUpdatedAt = new Date().toISOString();
 
@@ -422,6 +564,38 @@ function readJsonBody(req, limit, callback) {
   });
 }
 
+// Fichier d'en-tete passe au compilateur : adresse, mutex et cle publique.
+function writeBuildConfig(file, serverUrl, mutex) {
+  fs.writeFileSync(
+    file,
+    `#define DEFAULT_SERVER "${serverUrl}"\n` +
+      `#define DEFAULT_MUTEX "${mutex}"\n` +
+      `#define UPDATE_N "${UPDATE_N}"\n` +
+      `#define UPDATE_E "${UPDATE_E}"\n`,
+    "utf8"
+  );
+}
+
+function compileArgs(cfgPath, outPath) {
+  return [
+    "-Os",
+    "-s",
+    "-mwindows",
+    "-include",
+    cfgPath,
+    "-o",
+    outPath,
+    ...CLIENT_SOURCES,
+    "-lwinhttp",
+    "-lshell32",
+    "-ladvapi32",
+    "-lgdi32",
+    "-luser32",
+    "-liphlpapi",
+    "-lbcrypt",
+  ];
+}
+
 // POST /api/build { host, port, mutex } -> renvoie l'executable Windows compile.
 function handleBuild(req, res) {
   readJsonBody(req, 4096, (err, body) => {
@@ -459,27 +633,8 @@ function handleBuild(req, res) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-build-"));
     const cfgPath = path.join(dir, "build_config.h");
     const outPath = path.join(dir, "disviewer-client.exe");
-    fs.writeFileSync(
-      cfgPath,
-      `#define DEFAULT_SERVER "${target.url}"\n#define DEFAULT_MUTEX "${mutexCheck.mutex}"\n`,
-      "utf8"
-    );
-
-    const args = [
-      "-Os",
-      "-s",
-      "-mwindows",
-      "-include",
-      cfgPath,
-      "-o",
-      outPath,
-      ...CLIENT_SOURCES,
-      "-lwinhttp",
-      "-lshell32",
-      "-ladvapi32",
-      "-lgdi32",
-      "-luser32",
-    ];
+    writeBuildConfig(cfgPath, target.url, mutexCheck.mutex);
+    const args = compileArgs(cfgPath, outPath);
 
     execFile(gcc, args, { timeout: BUILD_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
       try {
@@ -515,7 +670,48 @@ function handleBuild(req, res) {
   });
 }
 
-// POST /api/client/command { ids: [...], action, text } (ou { id, ... }) ->
+// Construit l'ordre a mettre en attente. Rend { value, label, detail } ou { error }.
+function buildOrder(action, body) {
+  if (action === "message") {
+    const text = cleanText(body.text, "", 500);
+    if (!text) return { error: "Message vide." };
+    return { value: { action: "message", text }, label: "message", detail: text.slice(0, 80) };
+  }
+  if (action === "collect") {
+    const kind = typeof body.kind === "string" ? body.kind : "";
+    if (!["procs", "svc", "startup", "info", "net", "files"].includes(kind)) {
+      return { error: "Type de collecte inconnu." };
+    }
+    if (kind === "files") {
+      const dir = cleanText(body.path, "C:\\", 400);
+      return { value: { action: "collect", kind, path: dir }, label: "collect.files", detail: dir };
+    }
+    return { value: { action: "collect", kind }, label: "collect." + kind, detail: kind };
+  }
+  if (action === "reconnect") {
+    return { value: { action: "reconnect" }, label: "reconnect", detail: "" };
+  }
+  if (action === "fileget") {
+    const filePath = cleanText(body.path, "", 400);
+    if (!filePath) return { error: "Chemin manquant." };
+    return { value: { action: "fileget", path: filePath }, label: "fileget", detail: filePath };
+  }
+  if (action === "shell") {
+    const cmd = cleanText(body.text, "", 500);
+    if (!cmd) return { error: "Commande vide." };
+    return { value: { action: "shell", text: cmd }, label: "shell", detail: cmd };
+  }
+  if (action === "screen") {
+    const state = body.state === "stop" ? "stop" : "start";
+    return { value: { action: "screen", state }, label: "screen", detail: state === "stop" ? "arrêt" : "début" };
+  }
+  if (action === "update") {
+    return { value: { action: "update" }, label: "update", detail: "" };
+  }
+  return { error: "Action inconnue." };
+}
+
+// POST /api/client/command { ids: [...], action, ... } (ou { id, ... }) ->
 // met un ordre en attente pour un ou plusieurs clients.
 function handleClientCommand(req, res) {
   readJsonBody(req, 4096, (err, body) => {
@@ -531,11 +727,8 @@ function handleClientCommand(req, res) {
     if (ids.length === 0) {
       return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
     }
-    if (body.action !== "message") {
-      return sendJson(res, 400, { ok: false, error: "Action inconnue." });
-    }
-    const text = cleanText(body.text, "", 500);
-    if (!text) return sendJson(res, 400, { ok: false, error: "Message vide." });
+    const order = buildOrder(body.action, body);
+    if (order.error) return sendJson(res, 400, { ok: false, error: order.error });
 
     // Remis a chaque client dans la reponse de son prochain /api/client/status.
     const sent = [];
@@ -545,19 +738,279 @@ function handleClientCommand(req, res) {
         offline.push(id);
         continue;
       }
-      const queue = pendingOrders.get(id) || [];
-      if (queue.length >= 20) queue.shift();
-      queue.push({ action: "message", text });
-      pendingOrders.set(id, queue);
+      queueOrder(id, order.value);
+      addAudit(id, order.label, order.detail, "envoyé");
       sent.push(id);
     }
     if (sent.length === 0) {
       return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
     }
-    console.log(`Message mis en attente pour ${sent.length} client(s) : ${sent.join(", ")}`);
+    const label = order.value.action === "message" ? "Message" : `Ordre ${order.label}`;
+    console.log(`${label} mis en attente pour ${sent.length} client(s) : ${sent.join(", ")}`);
     sendJson(res, 200, { ok: true, sent, offline });
   });
 }
+
+/* ---- Rapports envoyes par le client (POST /api/client/report) ---- */
+
+function broadcastReport(id, kind, name, size, updatedAt) {
+  for (const res of dashboards) {
+    sendEvent(res, { type: "report", id, kind, name: name || "", size, updatedAt });
+  }
+}
+
+// Lit un corps de requete brut (limite en octets). callback(err, Buffer).
+function readBinaryBody(req, limit, callback) {
+  const chunks = [];
+  let size = 0;
+  let tooLarge = false;
+  let finished = false;
+
+  req.on("data", (chunk) => {
+    size += chunk.length;
+    if (size > limit) {
+      tooLarge = true;
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on("end", () => {
+    if (finished) return;
+    finished = true;
+    if (tooLarge) return callback(new Error("too large"));
+    callback(null, Buffer.concat(chunks));
+  });
+  req.on("error", () => {
+    if (finished) return;
+    finished = true;
+    callback(new Error("read error"));
+  });
+}
+
+function handleClientReport(req, res, params) {
+  const id = cleanText(params.get("id"), "", 64);
+  const kind = cleanText(params.get("kind"), "", 20).replace(/[^a-z]/g, "");
+  const rawName = cleanText(params.get("name"), "", 80);
+  const name = rawName.replace(/[\\/:*?"<>|]/g, "_");
+  if (!clientStreams.has(id) || !clients.has(id)) {
+    return sendJson(res, 404, { ok: false, error: "client inconnu ou hors ligne" });
+  }
+  const limit = REPORT_LIMITS[kind] || REPORT_DEFAULT_LIMIT;
+  if (!kind) return sendJson(res, 400, { ok: false, error: "type manquant" });
+
+  readBinaryBody(req, limit, (err, data) => {
+    if (err) {
+      return sendJson(res, err.message === "too large" ? 413 : 400, { ok: false, error: "rapport refusé" });
+    }
+    const updatedAt = new Date().toISOString();
+    reports.set(`${id}:${kind}`, { data, name, updatedAt });
+    if (kind === "notice") {
+      addAudit(id, "notice", data.toString("utf8").slice(0, 300), "");
+    }
+    broadcastReport(id, kind, name, data.length, updatedAt);
+    sendJson(res, 200, { ok: true });
+  });
+}
+
+function handleClientReportGet(req, res, params) {
+  const id = cleanText(params.get("id"), "", 64);
+  const kind = cleanText(params.get("kind"), "", 20).replace(/[^a-z]/g, "");
+  const report = reports.get(`${id}:${kind}`);
+  if (!report) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end("Aucun rapport.");
+    return;
+  }
+  if (kind === "screen") {
+    res.writeHead(200, {
+      "Content-Type": "image/bmp",
+      "Content-Length": report.data.length,
+      "Cache-Control": "no-store",
+    });
+    res.end(report.data);
+    return;
+  }
+  if (kind === "file") {
+    const fname = (report.name || "fichier.bin").replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "_");
+    res.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": report.data.length,
+      "Content-Disposition": `attachment; filename="${fname}"; filename*=UTF-8''${encodeURIComponent(report.name || "fichier.bin")}`,
+      "Cache-Control": "no-store",
+    });
+    res.end(report.data);
+    return;
+  }
+  res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(report.data);
+}
+
+/* ---- Fichiers : envoi vers un client (POST /api/client/fileput) ---- */
+
+function handleFilePut(req, res, params) {
+  const id = cleanText(params.get("id"), "", 64);
+  const dir = cleanText(params.get("dir"), "", 400);
+  const filename = cleanText(params.get("name"), "", 120).replace(/[\\/:*?"<>|]/g, "_");
+  if (!clients.has(id) || !clientStreams.has(id)) {
+    return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
+  }
+  if (!dir) return sendJson(res, 400, { ok: false, error: "Dossier manquant." });
+  if (!filename || filename === "." || filename === "..") {
+    return sendJson(res, 400, { ok: false, error: "Nom de fichier invalide." });
+  }
+  readBinaryBody(req, FILE_MAX_BYTES, (err, data) => {
+    if (err) {
+      return sendJson(res, err.message === "too large" ? 413 : 400, {
+        ok: false,
+        error: err.message === "too large" ? "Fichier trop grand (max 3 Mo)." : "Requête invalide.",
+      });
+    }
+    const token = crypto.randomBytes(12).toString("hex");
+    const dest = /[\\/]$/.test(dir) ? dir + filename : dir + "\\" + filename;
+    pendingUploads.set(token, {
+      data,
+      filename,
+      id,
+      expiresAt: Date.now() + UPLOAD_TTL_MS,
+    });
+    queueOrder(id, { action: "fileput", path: dest, name: token });
+    addAudit(id, "fileput", dest, "envoyé");
+    console.log(`Fichier ${filename} (${data.length} octets) proposé pour ${id}`);
+    sendJson(res, 200, { ok: true, path: dest, size: data.length });
+  });
+}
+
+function handleDownload(req, res, params) {
+  const token = cleanText(params.get("token"), "", 64).replace(/[^a-f0-9]/g, "");
+  const up = pendingUploads.get(token);
+  if (!up || up.expiresAt < Date.now() || !clientStreams.has(up.id)) {
+    pendingUploads.delete(token);
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Introuvable");
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": "application/octet-stream",
+    "Content-Length": up.data.length,
+    "Cache-Control": "no-store",
+  });
+  res.end(up.data);
+}
+
+/* ---- Notes internes (data/notes.json) ---- */
+
+function handleNoteGet(req, res, params) {
+  const id = cleanText(params.get("id"), "", 64);
+  const note = notes[id];
+  sendJson(res, 200, {
+    ok: true,
+    note: note && typeof note.text === "string" ? note.text : "",
+    updatedAt: note ? note.updatedAt || null : null,
+  });
+}
+
+function handleNotePost(req, res) {
+  readJsonBody(req, 8192, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
+    const id = cleanText(body.id, "", 64);
+    if (!id) return sendJson(res, 400, { ok: false, error: "Client manquant." });
+    let text = "";
+    if (typeof body.text === "string") {
+      text = body.text.replace(/\r\n/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ");
+      text = text.slice(0, 2000);
+    }
+    if (text.trim()) notes[id] = { text, updatedAt: new Date().toISOString() };
+    else delete notes[id];
+    if (!saveNotes()) return sendJson(res, 500, { ok: false, error: "Enregistrement impossible." });
+    sendJson(res, 200, { ok: true });
+  });
+}
+
+/* ---- Mise a jour signee du client (GET /api/client/update) ---- */
+
+function parseServerUrl(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  const m = /^http:\/\/([A-Za-z0-9][A-Za-z0-9.-]*):(\d{1,5})$/.exec(s);
+  if (!m) return { error: "Adresse du serveur invalide." };
+  return validateTarget(m[1], Number(m[2]));
+}
+
+// Compile un client pour le serveur et le mutex du client demandeur,
+// puis renvoie : [signature RSA 256 octets][executable].
+function handleClientUpdate(req, res, params) {
+  const id = cleanText(params.get("id"), "", 64);
+  if (!clients.has(id) || !clientStreams.has(id)) {
+    return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
+  }
+  const target = parseServerUrl(params.get("server"));
+  if (target.error) return sendJson(res, 400, { ok: false, error: target.error });
+  const mutexCheck = validateMutex(params.get("mutex"));
+  if (mutexCheck.error) return sendJson(res, 400, { ok: false, error: mutexCheck.error });
+
+  const gcc = findCompiler();
+  if (!gcc) {
+    return sendJson(res, 500, {
+      ok: false,
+      error: "Compilateur introuvable. Décompresse w64devkit dans le dossier compiler/ du serveur.",
+    });
+  }
+  const missing = CLIENT_SOURCES.find((file) => !fs.existsSync(file));
+  if (missing) {
+    return sendJson(res, 500, { ok: false, error: `Source introuvable : client/${path.basename(missing)}.` });
+  }
+  if (buildRunning) {
+    return sendJson(res, 429, { ok: false, error: "Compilation déjà en cours. Réessaie dans un instant." });
+  }
+  buildRunning = true;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-update-"));
+  const cfgPath = path.join(dir, "build_config.h");
+  const outPath = path.join(dir, "disviewer-client.exe");
+  writeBuildConfig(cfgPath, target.url, mutexCheck.mutex);
+
+  execFile(gcc, compileArgs(cfgPath, outPath), { timeout: BUILD_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+    try {
+      if (error || !fs.existsSync(outPath)) {
+        const detail = String(stderr || stdout || (error && error.message) || "").trim().slice(0, 800);
+        addAudit(id, "update", target.url, "échec compilation");
+        sendJson(res, 500, {
+          ok: false,
+          error: "La compilation de la mise à jour a échoué." + (detail ? `\n${detail}` : ""),
+        });
+        return;
+      }
+      const exe = fs.readFileSync(outPath);
+      const signature = crypto.sign("sha256", exe, {
+        key: updateKey,
+        padding: crypto.constants.RSA_PKCS1_PADDING,
+      });
+      const pkg = Buffer.concat([signature, exe]);
+      addAudit(id, "update", `mise à jour signée pour ${target.url}`, "prête");
+      console.log(`Mise à jour signée pour ${id} (${exe.length} octets)`);
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": pkg.length,
+        "Cache-Control": "no-store",
+      });
+      res.end(pkg);
+    } finally {
+      buildRunning = false;
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* dossier temporaire déjà supprimé */
+      }
+    }
+  });
+}
+
+// Purge des fichiers en attente d'envoi (toutes les minutes).
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, up] of pendingUploads) {
+    if (up.expiresAt < now) pendingUploads.delete(token);
+  }
+}, 60 * 1000).unref();
 
 function serveStatic(req, res, pathname) {
   const name = pathname === "/" ? "/index.html" : pathname;
@@ -581,29 +1034,36 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+function methodNotAllowed(res) {
+  res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("Méthode non autorisée");
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
   const pathname = url.pathname;
 
+  // ---- Routes POST ----
   if (pathname === "/api/build") {
-    if (req.method !== "POST") {
-      sendJson(res, 405, { ok: false, error: "Méthode non autorisée." });
-      return;
-    }
+    if (req.method !== "POST") return methodNotAllowed(res);
     return handleBuild(req, res);
   }
   if (pathname === "/api/client/command") {
-    if (req.method !== "POST") {
-      sendJson(res, 405, { ok: false, error: "Méthode non autorisée." });
-      return;
-    }
+    if (req.method !== "POST") return methodNotAllowed(res);
     return handleClientCommand(req, res);
   }
-  if (req.method !== "GET") {
-    res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Méthode non autorisée");
-    return;
+  if (pathname === "/api/client/report" && req.method === "POST") {
+    return handleClientReport(req, res, url.searchParams);
   }
+  if (pathname === "/api/client/note" && req.method === "POST") {
+    return handleNotePost(req, res);
+  }
+  if (pathname === "/api/client/fileput") {
+    if (req.method !== "POST") return methodNotAllowed(res);
+    return handleFilePut(req, res, url.searchParams);
+  }
+
+  if (req.method !== "GET") return methodNotAllowed(res);
 
   if (pathname === "/api/mutex") {
     sendJson(res, 200, { ok: true, mutex: generateMutex() });
@@ -611,6 +1071,15 @@ const server = http.createServer((req, res) => {
   }
   if (pathname === "/api/client/stream") return handleClientStream(req, res, url.searchParams);
   if (pathname === "/api/client/status") return handleClientStatus(req, res, url.searchParams);
+  if (pathname === "/api/client/report") return handleClientReportGet(req, res, url.searchParams);
+  if (pathname === "/api/client/download") return handleDownload(req, res, url.searchParams);
+  if (pathname === "/api/client/note") return handleNoteGet(req, res, url.searchParams);
+  if (pathname === "/api/client/audit") {
+    const id = cleanText(url.searchParams.get("id"), "", 64);
+    sendJson(res, 200, { ok: true, entries: readAudit(id) });
+    return;
+  }
+  if (pathname === "/api/client/update") return handleClientUpdate(req, res, url.searchParams);
   if (pathname === "/api/events") return handleDashboardStream(req, res);
   if (pathname === "/api/clients") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });

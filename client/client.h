@@ -53,6 +53,15 @@
 #define APP_VERSION "1.0.0"
 #endif
 
+/* Cle publique de verification des mises a jour (RSA, base64url).
+   Le serveur la passe a la compilation. Vide = mises a jour refusees. */
+#ifndef UPDATE_N
+#define UPDATE_N ""
+#endif
+#ifndef UPDATE_E
+#define UPDATE_E ""
+#endif
+
 #define RETRY_DELAY_SEC 2
 #define STATUS_INTERVAL_SEC 2
 
@@ -76,6 +85,7 @@ typedef struct {
     char id[32];
     char host[256];
     int port;
+    char server[512];
     char user[64];
     char stream_path[1024];
     wchar_t whost[256];
@@ -106,10 +116,22 @@ int get_idle_seconds(void);
 void get_active_caption(char *out, size_t outlen);
 void make_id(const char *name, const char *user, const char *os_name, char *out, size_t outlen);
 void url_encode(const char *in, char *out, size_t outlen);
+void wide_to_utf8(const wchar_t *src, char *out, size_t outlen);
+int get_os_build(void);
+int get_cpu_percent(void);
+void get_mem_mb(unsigned long *used, unsigned long *total);
 
 /* net.c */
 void net_start(void);
 void net_reconnect_now(void);
+int net_post_report(const char *kind, const char *name, const void *data, size_t len);
+int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t maxlen);
+
+/* actions.c */
+void actions_parse_orders(const char *body);
+void actions_reset_session(void);
+void actions_stop_all(void);
+int actions_verify_signature(const unsigned char *sig, size_t siglen, const unsigned char *data, size_t datalen);
 
 /* ui.c */
 int ui_init(void);
@@ -118,6 +140,8 @@ void ui_hide_window(void);
 void ui_report_status(int code);
 void ui_report_ping(int ms);
 void ui_show_message(const char *utf8);
+int ui_ask_consent(const char *utf8);
+void ui_action_state(int active, const char *utf8_label);
 int watchdog_run(DWORD parent_pid);
 
 #endif
