@@ -20,34 +20,51 @@ Il faut un compilateur C.
 Windows (MinGW-w64 : MSYS2, ou w64devkit), dans le dossier `client` :
 
 ```bash
-gcc -Os -s -o disviewer-client.exe main.c -lwinhttp
+gcc -Os -s -mwindows -o disviewer-client.exe main.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
 ```
 
-Linux / macOS :
+Linux / macOS (version console, sans fenêtre) :
 
 ```bash
 cc -Os -s -pthread -o disviewer-client main.c
 ```
 
-Résultat : un seul fichier d'environ 17 Ko sur Windows, 19 Ko sur Linux.
+Résultat : un seul fichier d'environ 24 Ko sur Windows, 19 Ko sur Linux.
 L'exécutable Windows n'utilise que des fichiers déjà présents dans Windows 10/11
-(`WINHTTP.dll`, `USER32.dll`, `KERNEL32.dll`, le runtime C universel). Rien
-d'autre à installer sur l'ordinateur cible.
+(`WINHTTP.dll`, `USER32.dll`, `GDI32.dll`, `SHELL32.dll`, `ADVAPI32.dll`,
+`KERNEL32.dll`, le runtime C universel). Rien d'autre à installer sur
+l'ordinateur cible.
 
 Le client fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
 
-## Lancer le client
+## Lancer le client (Windows)
+
+Double-clique sur `disviewer-client.exe`, ou en ligne de commande :
 
 ```bash
-./disviewer-client -server http://192.168.1.10:3000
+disviewer-client.exe -server http://192.168.1.10:3000 -name "PC Bureau"
 ```
 
 - `-server` : adresse du serveur web (ou variable `DISVIEWER_SERVER`).
 - `-name` : nom affiché dans l'interface (défaut : nom de l'ordinateur).
 
-Le client se connecte, passe en statut « En attente » et reste connecté.
-Si la connexion tombe, il réessaie toutes les 2 secondes.
-`Ctrl+C` arrête le client.
+Une petite fenêtre s'ouvre : « DisViewer — client », l'état de la connexion
+(« Connecté — en attente d'ordres · 12 ms ») et deux boutons :
+
+- **Quitter et fermer** : déconnecte le client et arrête tout. Si le mode
+  persistance était actif, il est désactivé (plus de démarrage avec Windows,
+  plus de redémarrage automatique).
+- **Mode persistance** : active ou désactive ces trois comportements :
+  - le client reste en arrière-plan, avec une icône près de l'heure
+    (double-clic pour rouvrir la fenêtre, clic droit pour rouvrir ou quitter) ;
+  - il démarre tout seul à l'ouverture de session Windows (valeur `DisViewer`
+    dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) ;
+  - il redémarre tout seul s'il est arrêté (un petit processus surveillant
+    le relance s'il disparaît).
+
+La croix de la fenêtre quitte le client, comme le bouton « Quitter et fermer ».
+
+Sur Linux / macOS, le client reste une version console : `Ctrl+C` l'arrête.
 
 ## Infos affichées dans l'interface
 
