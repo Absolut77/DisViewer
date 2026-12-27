@@ -277,6 +277,23 @@ static void url_encode(const char *in, char *out, size_t outlen) {
     out[o] = 0;
 }
 
+/* Construit le chemin /api/client/status avec les parametres encodes. */
+static int build_status_path(char *out, size_t outlen, int idle, const char *caption, int ping) {
+    char enc_user[256];
+    char enc_caption[1536];
+    int len;
+
+    url_encode(g_user, enc_user, sizeof enc_user);
+    url_encode(caption ? caption : "", enc_caption, sizeof enc_caption);
+    len = snprintf(out, outlen, "/api/client/status?id=%s&user=%s&idle=%d&caption=%s",
+                   g_id, enc_user, idle, enc_caption);
+    if (len <= 0 || (size_t)len >= outlen) return 0;
+    if (ping >= 0 && (size_t)len + 16 < outlen) {
+        snprintf(out + len, outlen - (size_t)len, "&ping=%d", ping);
+    }
+    return 1;
+}
+
 /* Extrait une chaine d'un petit objet JSON plat. */
 static int json_string(const char *json, const char *key, char *out, size_t outlen) {
     char pattern[64];
@@ -643,9 +660,11 @@ static void update_status_label(void) {
     }
     if (g_status_label) SetWindowTextW(g_status_label, buf);
     if (g_tray_added) {
+        const wchar_t *tip = L"déconnecté";
+        if (g_conn_state == STATUS_STANDBY) tip = L"en attente";
+        else if (g_conn_state == STATUS_CONNECTING) tip = L"connexion…";
         g_nid.uFlags = NIF_TIP;
-        swprintf(g_nid.szTip, 128, L"DisViewer — %ls",
-                 g_conn_state == STATUS_STANDBY ? L"en attente" : L"déconnecté");
+        swprintf(g_nid.szTip, 128, L"DisViewer — %ls", tip);
         Shell_NotifyIconW(NIM_MODIFY, &g_nid);
     }
 }
@@ -659,8 +678,12 @@ static void update_persist_button(void) {
 
 /* Appele depuis le thread du flux : previent la fenetre. */
 static void report_status(int code) {
-    g_conn_state = code;
     if (g_hwnd) PostMessageW(g_hwnd, WM_STATUS_MSG, (WPARAM)code, 0);
+}
+
+static void show_main_window(void) {
+    ShowWindow(g_hwnd, SW_RESTORE);
+    SetForegroundWindow(g_hwnd);
 }
 
 /* Quitter et fermer : tout arreter, y compris la persistance. */
@@ -691,8 +714,7 @@ static void toggle_persistence(void) {
         watchdog_stop();
         g_persist_enabled = 0;
         update_persist_button();
-        ShowWindow(g_hwnd, SW_SHOW);
-        SetForegroundWindow(g_hwnd);
+        show_main_window();
     }
 }
 
@@ -707,8 +729,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     toggle_persistence();
                     return 0;
                 case ID_TRAY_OPEN:
-                    ShowWindow(hwnd, SW_SHOW);
-                    SetForegroundWindow(hwnd);
+                    show_main_window();
                     return 0;
                 case ID_TRAY_QUIT:
                     do_quit();
@@ -720,8 +741,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TRAY_MSG:
             if (lp == WM_LBUTTONDBLCLK) {
-                ShowWindow(hwnd, SW_SHOW);
-                SetForegroundWindow(hwnd);
+                show_main_window();
             } else if (lp == WM_RBUTTONUP) {
                 HMENU menu = CreatePopupMenu();
                 POINT pt;
@@ -757,14 +777,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-static BOOL WINAPI on_ctrl(DWORD type) {
-    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT) {
-        do_quit();
-        return TRUE;
-    }
-    return FALSE;
 }
 
 static int gui_init(void) {
@@ -822,7 +834,7 @@ static int gui_init(void) {
 
     update_persist_button();
     tray_add();
-    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    update_status_label();
     return 1;
 }
 
@@ -854,70 +866,51 @@ static void run_stream(int gen) {
 
     session = WinHttpOpen(L"DisViewer/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) {
-        if (gen == g_gen) report_status(STATUS_RETRY);
-        return;
-    }
+    if (!session) goto done;
     /* Recevoir 60 s : le serveur envoie un signe de vie toutes les 20 s. */
     WinHttpSetTimeouts(session, 5000, 5000, 5000, 60000);
 
     conn = WinHttpConnect(session, g_whost, (INTERNET_PORT)g_port, 0);
-    if (!conn) {
-        WinHttpCloseHandle(session);
-        if (gen == g_gen) report_status(STATUS_RETRY);
-        return;
-    }
+    if (!conn) goto done;
 
     req = WinHttpOpenRequest(conn, L"GET", wpath, NULL, WINHTTP_NO_REFERER,
                              WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
-    if (!req) {
-        WinHttpCloseHandle(conn);
-        WinHttpCloseHandle(session);
-        if (gen == g_gen) report_status(STATUS_RETRY);
-        return;
-    }
+    if (!req) goto done;
     WinHttpAddRequestHeaders(req, L"Accept: text/event-stream\r\nCache-Control: no-cache",
                              (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
 
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req, NULL)) {
-        if (gen == g_gen) report_status(STATUS_RETRY);
-        goto cleanup;
+        goto done;
     }
 
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                         WINHTTP_NO_HEADER_INDEX);
-    if (status != 200 || gen != g_gen) {
-        if (gen == g_gen) report_status(STATUS_RETRY);
-        goto cleanup;
-    }
+    if (status != 200 || gen != g_gen) goto done;
 
     g_connected = 1;
     report_status(STATUS_STANDBY);
 
     reader.len = 0;
-    for (;;) {
-        if (!WinHttpReadData(req, buf, sizeof buf, &n)) break;
-        if (n == 0) break;
+    while (WinHttpReadData(req, buf, sizeof buf, &n) && n > 0) {
         feed_lines(&reader, buf, n);
     }
+
+    /* Fin de connexion ou echec : meme chemin pour tous les cas. */
+done:
+    if (req) WinHttpCloseHandle(req);
+    if (conn) WinHttpCloseHandle(conn);
+    if (session) WinHttpCloseHandle(session);
     if (gen == g_gen) {
         g_connected = 0;
         report_status(STATUS_RETRY);
     }
-
-cleanup:
-    WinHttpCloseHandle(req);
-    WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
 }
 
 /* Envoie les infos du client. Rend la duree de l'aller-retour en ms,
  * ou -1 en cas d'echec. */
 static int send_status(int idle, const char *caption, int ping) {
-    char enc_user[256];
-    char enc_caption[1536];
     char path[3072];
     wchar_t wpath[3072];
     HINTERNET conn = NULL;
@@ -927,19 +920,10 @@ static int send_status(int idle, const char *caption, int ping) {
     char body[128];
     DWORD n = 0;
     uint64_t t0;
-    int len;
     int rtt = -1;
 
     if (!g_status_session) return -1;
-    url_encode(g_user, enc_user, sizeof enc_user);
-    url_encode(caption, enc_caption, sizeof enc_caption);
-
-    len = snprintf(path, sizeof path, "/api/client/status?id=%s&user=%s&idle=%d&caption=%s",
-                   g_id, enc_user, idle, enc_caption);
-    if (len <= 0 || (size_t)len >= sizeof path) return -1;
-    if (ping >= 0 && (size_t)len + 16 < sizeof path) {
-        snprintf(path + len, sizeof path - (size_t)len, "&ping=%d", ping);
-    }
+    if (!build_status_path(path, sizeof path, idle, caption, ping)) return -1;
     if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 3072) <= 0) return -1;
 
     t0 = now_ms();
@@ -968,14 +952,10 @@ static int send_status(int idle, const char *caption, int ping) {
 
 static DWORD WINAPI stream_thread(LPVOID arg) {
     int gen = (int)(intptr_t)arg;
-    for (;;) {
-        if (gen != g_gen) return 0;
+    while (gen == g_gen) {
         run_stream(gen);
-        if (gen != g_gen) return 0;
-        g_connected = 0;
-        report_status(STATUS_RETRY);
+        if (gen != g_gen) break;
         sleep_seconds(RETRY_DELAY_SEC);
-        if (gen != g_gen) return 0;
     }
     return 0;
 }
@@ -1188,25 +1168,16 @@ static int send_status(int idle, const char *caption, int ping) {
     struct addrinfo *res = NULL;
     struct addrinfo *ai;
     char portstr[16];
-    char enc_user[256];
     char path[3072];
     char request[4096];
     char response[256];
     int fd = -1;
-    int len;
     int reqlen;
     uint64_t t0;
     ssize_t n;
     int rtt = -1;
 
-    (void)caption;
-    url_encode(g_user, enc_user, sizeof enc_user);
-    len = snprintf(path, sizeof path, "/api/client/status?id=%s&user=%s&idle=%d&caption=",
-                   g_id, enc_user, idle);
-    if (len <= 0 || (size_t)len >= sizeof path) return -1;
-    if (ping >= 0 && (size_t)len + 16 < sizeof path) {
-        snprintf(path + len, sizeof path - (size_t)len, "&ping=%d", ping);
-    }
+    if (!build_status_path(path, sizeof path, idle, caption, ping)) return -1;
 
     snprintf(portstr, sizeof portstr, "%d", g_port);
     memset(&hints, 0, sizeof hints);
