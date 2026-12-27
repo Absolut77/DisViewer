@@ -232,3 +232,91 @@ td.caption {
   color: var(--text);
   overflow-wrap: anywhere;
 }
+
+/* ---------- Créer un client ---------- */
+
+.build-panel {
+  margin-top: 1.5rem;
+  padding: 1.5rem;
+}
+
+.build-panel h2 {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+}
+
+.build-panel .hint {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.build-panel .hint code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+  background: #0f141b;
+  border: 1px solid var(--panel-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.build-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  align-items: flex-end;
+}
+
+.build-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1 1 220px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.build-form label.port {
+  flex: 0 1 120px;
+}
+
+.build-form input {
+  border: 1px solid #2a3340;
+  border-radius: 10px;
+  background: #0f141b;
+  color: var(--text);
+  padding: 0.7rem 0.85rem;
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.build-form input:focus {
+  outline: 2px solid var(--accent);
+  border-color: transparent;
+}
+
+.build-form button {
+  flex: 0 0 auto;
+  min-width: 190px;
+  border: 0;
+  border-radius: 10px;
+  padding: 0.78rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--accent);
+  color: #fff;
+}
+
+.build-form button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.build-panel .feedback {
+  min-height: 1.2em;
+  margin: 0.9rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+  white-space: pre-wrap;
+}

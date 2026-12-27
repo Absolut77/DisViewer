@@ -3,3 +3,5 @@ client/disviewer-client
 client/disviewer-client.exe
 *.o
 disviewer.zip
+compiler/*
+!compiler/README.txt

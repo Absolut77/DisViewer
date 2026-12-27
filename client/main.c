@@ -62,7 +62,9 @@
 #define ARCH_NAME "unknown"
 #endif
 
+#ifndef DEFAULT_SERVER
 #define DEFAULT_SERVER "http://localhost:3000"
+#endif
 #define RETRY_DELAY_SEC 2
 #define STATUS_INTERVAL_SEC 2
 #define LINE_MAX_LEN 8192

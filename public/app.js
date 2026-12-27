@@ -193,3 +193,63 @@ function connect() {
 
 connect();
 setInterval(render, 1000);
+
+/* ---------- Créer un client ---------- */
+
+const buildForm = document.getElementById("build-form");
+const buildHost = document.getElementById("build-host");
+const buildPort = document.getElementById("build-port");
+const buildBtn = document.getElementById("build-btn");
+const buildFeedback = document.getElementById("build-feedback");
+
+buildForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const host = buildHost.value.trim();
+  const port = Number(buildPort.value);
+
+  if (!host) {
+    buildFeedback.textContent = "Indique l’adresse du serveur.";
+    return;
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    buildFeedback.textContent = "Port invalide (1 à 65535).";
+    return;
+  }
+
+  buildBtn.disabled = true;
+  buildFeedback.textContent = "Compilation en cours…";
+  try {
+    const res = await fetch("/api/build", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host, port }),
+    });
+
+    if (!res.ok) {
+      let message = "La compilation a échoué.";
+      try {
+        const data = await res.json();
+        if (data && data.error) message = data.error;
+      } catch {
+        /* réponse illisible */
+      }
+      buildFeedback.textContent = message;
+      return;
+    }
+
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "disviewer-client.exe";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    buildFeedback.textContent = `Client compilé pour http://${host}:${port}. Téléchargement lancé.`;
+  } catch {
+    buildFeedback.textContent = "Serveur injoignable.";
+  } finally {
+    buildBtn.disabled = false;
+  }
+});

@@ -53,6 +53,32 @@
           <p class="hint">Le client apparaîtra ici automatiquement, en statut « En attente ».</p>
         </div>
       </section>
+
+      <section class="panel build-panel">
+        <h2>Créer un client</h2>
+        <p class="hint">
+          Compile <code>client/main.c</code> sur le serveur, avec l’adresse et le port
+          indiqués comme serveur par défaut, puis télécharge l’exécutable Windows.
+        </p>
+        <form id="build-form" class="build-form">
+          <label>
+            <span>Adresse du serveur</span>
+            <input
+              id="build-host"
+              type="text"
+              placeholder="192.168.1.10"
+              autocomplete="off"
+              required
+            />
+          </label>
+          <label class="port">
+            <span>Port</span>
+            <input id="build-port" type="number" min="1" max="65535" value="3000" required />
+          </label>
+          <button type="submit" id="build-btn">Compiler le client</button>
+        </form>
+        <p class="feedback" id="build-feedback"></p>
+      </section>
     </main>
 
     <script src="/app.js"></script>

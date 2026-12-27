@@ -13,6 +13,39 @@ node server.js        # ou : npm start
 Le serveur écoute sur le port 3000 (variable `PORT` pour changer).
 Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
 
+## Dossiers
+
+- `server.js`, `public/` : le serveur web et l'interface.
+- `client/main.c` : le code source du client C.
+- `compiler/` : le compilateur local qui sert à créer les clients
+  (il faut y décompresser w64devkit, voir `compiler/README.txt`).
+  Ce dossier n'est pas envoyé sur GitHub.
+
+## Créer un client depuis l'interface
+
+1. Installe le compilateur une seule fois : télécharge w64devkit
+   (https://github.com/skeeto/w64devkit/releases), décompresse-le dans le
+   dossier `compiler/`. Le serveur cherche `compiler/w64devkit/bin/gcc.exe`
+   (ou `compiler/bin/gcc.exe`). Autre emplacement possible : variable
+   d'environnement `DISVIEWER_CC` avec le chemin complet de gcc.
+2. Dans l'interface, section « Créer un client » : indique l'adresse du
+   serveur (IP ou nom de machine) et le port, puis clique sur
+   « Compiler le client ».
+3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
+   par défaut à l'adresse et au port indiqués. `client/main.c` n'est pas
+   modifié : l'adresse est intégrée à la compilation.
+
+Si le compilateur est absent, le serveur affiche un message clair.
+
+Pages et points d'entrée :
+
+- `/` : interface (clients connectés, création de client).
+- `GET /api/events` : flux temps réel pour l'interface.
+- `GET /api/client/stream` : flux permanent d'un client.
+- `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
+- `POST /api/build` : compile le client (`{"host": ..., "port": ...}`).
+- `GET /api/clients` : liste des clients au format JSON.
+
 ## Compiler le client
 
 Il faut un compilateur C.

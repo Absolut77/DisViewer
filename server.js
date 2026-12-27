@@ -1,12 +1,17 @@
 const http = require("http");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
+const { execFile } = require("child_process");
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
+const CLIENT_SOURCE = path.join(__dirname, "client", "main.c");
+const COMPILER_DIR = path.join(__dirname, "compiler");
 const KEEPALIVE_MS = 20000;
 const GEO_TIMEOUT_MS = 4000;
+const BUILD_TIMEOUT_MS = 60000;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -283,6 +288,148 @@ function handleDashboardStream(req, res) {
   });
 }
 
+/* ---------------------- Creation d'un client --------------------- */
+
+// Cherche gcc : variable DISVIEWER_CC, puis dossier compiler/ du serveur.
+function findCompiler() {
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const candidates = [];
+  if (process.env.DISVIEWER_CC) candidates.push(process.env.DISVIEWER_CC);
+  candidates.push(
+    path.join(COMPILER_DIR, "bin", "gcc" + exe), // w64devkit (Windows)
+    path.join(COMPILER_DIR, "gcc" + exe),
+    path.join(COMPILER_DIR, "w64devkit", "bin", "gcc" + exe),
+    path.join(COMPILER_DIR, "bin", "x86_64-w64-mingw32-gcc" + exe) // llvm-mingw (Linux)
+  );
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+// Verifie l'adresse et le port. Rend { host, port, url } ou { error }.
+function validateTarget(hostRaw, portRaw) {
+  const host = typeof hostRaw === "string" ? hostRaw.trim() : "";
+  if (!host || host.length > 253 || !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(host) || host.includes("..")) {
+    return { error: "Adresse invalide. Utilise une adresse IP ou un nom de machine." };
+  }
+  const port = Number(portRaw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { error: "Port invalide (1 à 65535)." };
+  }
+  return { host, port, url: `http://${host}:${port}` };
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(payload));
+}
+
+function readJsonBody(req, limit, callback) {
+  const chunks = [];
+  let size = 0;
+  let tooLarge = false;
+  let finished = false;
+
+  req.on("data", (chunk) => {
+    size += chunk.length;
+    if (size > limit) {
+      tooLarge = true;
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on("end", () => {
+    if (finished) return;
+    finished = true;
+    if (tooLarge) return callback(new Error("too large"));
+    try {
+      callback(null, JSON.parse(Buffer.concat(chunks).toString("utf8")) || {});
+    } catch {
+      callback(new Error("bad json"));
+    }
+  });
+  req.on("error", () => {
+    if (finished) return;
+    finished = true;
+    callback(new Error("read error"));
+  });
+}
+
+// POST /api/build { host, port } -> renvoie l'executable Windows compile.
+function handleBuild(req, res) {
+  readJsonBody(req, 4096, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
+
+    const target = validateTarget(body.host, body.port);
+    if (target.error) return sendJson(res, 400, { ok: false, error: target.error });
+
+    const gcc = findCompiler();
+    if (!gcc) {
+      return sendJson(res, 500, {
+        ok: false,
+        error:
+          "Compilateur introuvable. Décompresse w64devkit dans le dossier compiler/ du serveur (gcc.exe doit être dans compiler/bin/).",
+      });
+    }
+    if (!fs.existsSync(CLIENT_SOURCE)) {
+      return sendJson(res, 500, { ok: false, error: "Source introuvable : client/main.c." });
+    }
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-build-"));
+    const cfgPath = path.join(dir, "build_config.h");
+    const outPath = path.join(dir, "disviewer-client.exe");
+    fs.writeFileSync(cfgPath, `#define DEFAULT_SERVER "${target.url}"\n`, "utf8");
+
+    const args = [
+      "-Os",
+      "-s",
+      "-mwindows",
+      "-include",
+      cfgPath,
+      "-o",
+      outPath,
+      CLIENT_SOURCE,
+      "-lwinhttp",
+      "-lshell32",
+      "-ladvapi32",
+      "-lgdi32",
+      "-luser32",
+    ];
+
+    execFile(gcc, args, { timeout: BUILD_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+      try {
+        if (error || !fs.existsSync(outPath)) {
+          const detail = String(stderr || stdout || (error && error.message) || "")
+            .trim()
+            .slice(0, 800);
+          console.log(`Compilation échouée pour ${target.url}`);
+          sendJson(res, 500, {
+            ok: false,
+            error: "La compilation a échoué." + (detail ? `\n${detail}` : ""),
+          });
+        } else {
+          const data = fs.readFileSync(outPath);
+          console.log(`Client compilé pour ${target.url} (${data.length} octets)`);
+          res.writeHead(200, {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": 'attachment; filename="disviewer-client.exe"',
+            "Content-Length": data.length,
+            "Cache-Control": "no-store",
+          });
+          res.end(data);
+        }
+      } finally {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          /* dossier temporaire déjà supprimé */
+        }
+      }
+    });
+  });
+}
+
 function serveStatic(req, res, pathname) {
   const name = pathname === "/" ? "/index.html" : pathname;
   const filePath = path.normalize(path.join(PUBLIC_DIR, name));
@@ -306,13 +453,21 @@ function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer((req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const pathname = url.pathname;
+
+  if (pathname === "/api/build") {
+    if (req.method !== "POST") {
+      sendJson(res, 405, { ok: false, error: "Méthode non autorisée." });
+      return;
+    }
+    return handleBuild(req, res);
+  }
   if (req.method !== "GET") {
     res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Méthode non autorisée");
     return;
   }
-  const url = new URL(req.url, "http://localhost");
-  const pathname = url.pathname;
 
   if (pathname === "/api/client/stream") return handleClientStream(req, res, url.searchParams);
   if (pathname === "/api/client/status") return handleClientStatus(req, res, url.searchParams);
