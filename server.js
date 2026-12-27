@@ -1040,7 +1040,16 @@ function methodNotAllowed(res) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try {
+    // "//" ou une adresse tordue ferait lever new URL : on refuse proprement.
+    if (typeof req.url !== "string" || req.url.startsWith("//")) throw new Error("bad url");
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Requête invalide");
+    return;
+  }
   const pathname = url.pathname;
 
   // ---- Routes POST ----

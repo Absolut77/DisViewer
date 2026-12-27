@@ -16,7 +16,7 @@
  *   Fermer la fenetre par la croix quitte le client.
  *
  * Compilation (Windows, w64devkit), dans le dossier client :
- *   gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
+ *   gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt
  *
  * Utilisation :
  *   disviewer-client -server http://ADRESSE:3000 [-name NOM]

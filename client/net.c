@@ -39,7 +39,8 @@ static int send_status(HINTERNET session, int idle, const char *caption, int pin
     HINTERNET req = NULL;
     DWORD status = 0;
     DWORD status_size = sizeof status;
-    char body[4096];
+    /* Assez grand pour 30 ordres en attente (500 caracteres chacun). */
+    char body[65536];
     DWORD total = 0;
     uint64_t t0;
     int rtt = -1;
@@ -143,9 +144,13 @@ done:
 
 static DWORD WINAPI stream_thread(LPVOID arg) {
     LONG gen = (LONG)(intptr_t)arg;
+    int retry = 0;
     while (current_gen() == gen) {
+        /* Reconnexion automatique = nouvelle session : accords remis a zero. */
+        if (retry) actions_reset_session();
         run_stream(gen);
         if (current_gen() != gen) break;
+        retry = 1;
         sleep_seconds(RETRY_DELAY_SEC);
     }
     return 0;

@@ -684,7 +684,7 @@ static void collect_files(Buf *b, const char *path_in) {
     }
     do {
         char name[600];
-        if (wcscmp(fd.cFileName, L".") == 0) continue;
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
         wide_to_utf8(fd.cFileName, name, sizeof name);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             buf_addf(b, "D\t%s\n", name);
@@ -1203,8 +1203,11 @@ static void handle_update(void) {
         notify("Mise à jour impossible : remplacement refusé.");
         return;
     }
-    journal("Mise à jour installée, redémarrage du client.");
-    net_post_report("notice", NULL, "Mise à jour installée, redémarrage du client.", 43);
+    {
+        static const char done_msg[] = "Mise à jour installée, redémarrage du client.";
+        journal("%s", done_msg);
+        net_post_report("notice", NULL, done_msg, strlen(done_msg));
+    }
 
     /* Relance avec les memes arguments. */
     cl = GetCommandLineW();
@@ -1251,7 +1254,18 @@ static void handle_order(const char *start, const char *end) {
         else if (strcmp(kind, "svc") == 0) collect_services(&b);
         else if (strcmp(kind, "startup") == 0) collect_startup(&b);
         else if (strcmp(kind, "net") == 0) collect_net(&b);
-        else if (strcmp(kind, "files") == 0) collect_files(&b, path);
+        else if (strcmp(kind, "files") == 0) {
+            /* La liste d'un dossier est une lecture de fichiers : accord requis. */
+            if (!consent_for(&g_consent_files, "Lecture de fichiers",
+                             "DisViewer demande l'autorisation de lire des fichiers sur cet ordinateur.\n\n"
+                             "Accepter pour cette session ?\n\n"
+                             "Chaque lecture est enregistrée dans le journal. Vous pouvez tout arrêter avec le "
+                             "bouton « Arrêter l'action » ou « Quitter et fermer ».")) {
+                return;
+            }
+            journal("Dossier lu : %s", path[0] ? path : "C:\\");
+            collect_files(&b, path);
+        }
         else return;
         if (!b.data) buf_adds(&b, "");
         net_post_report(kind, NULL, b.data ? b.data : "", b.len);

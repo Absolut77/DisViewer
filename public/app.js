@@ -754,6 +754,7 @@ function updateTaskbar() {
 
 function clampWindows() {
   for (const win of openWindows.values()) {
+    if (win.minimized || win.el.hidden) continue;
     const barH = taskbar.hidden ? 0 : taskbar.offsetHeight;
     const rect = win.el.getBoundingClientRect();
     let left = rect.left;
@@ -1560,7 +1561,10 @@ async function handleNotice(win) {
     if (bad) setFb(r.fbShell, text, "err");
     if (win.pane === "terminal") loadShell(win);
   }
-  if (/fichier|lecture|écriture/i.test(text) && bad) setFb(r.fbFiles, text, "err");
+  if (/fichier|dossier|lecture|écriture/i.test(text)) {
+    clearTimeout(win.timers.files);
+    if (bad) setFb(r.fbFiles, text, "err");
+  }
 }
 
 /* ---- Fenêtre pour plusieurs clients cochés ---- */

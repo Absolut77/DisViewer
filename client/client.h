@@ -7,6 +7,7 @@
  *   system.c  : infos Windows (ordinateur, utilisateur, systeme, activite)
  *               et petits utilitaires (texte, large, heure)
  *   net.c     : WinHTTP (flux SSE, envoi du statut, threads)
+ *   actions.c : ordres du serveur (listes, fichiers, terminal, ecran, mise a jour)
  *   ui.c      : fenetre, icone pres de l'heure, persistance, surveillant
  */
 #ifndef DISVIEWER_CLIENT_H

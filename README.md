@@ -98,8 +98,8 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
     registre et dossiers Démarrage.
   - **Fichiers** : parcourir un dossier du poste, télécharger un fichier
     (bouton « Télécharger ») ou envoyer un fichier (max 3 Mo) dans le
-    dossier affiché. Chaque lecture ou écriture demande l'accord de la
-    personne au poste.
+    dossier affiché. La liste d'un dossier, la lecture et l'écriture
+    demandent l'accord de la personne au poste.
   - **Écran** : image de l'écran du poste (800 px de large, une image par
     seconde, image seule sans contrôle souris ni clavier). La personne au
     poste doit accepter ; un bandeau et un bouton « Arrêter l'action »

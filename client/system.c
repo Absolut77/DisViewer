@@ -145,9 +145,12 @@ void get_mem_mb(unsigned long *used, unsigned long *total) {
 /* Secondes depuis la derniere action souris/clavier. -1 si indisponible. */
 int get_idle_seconds(void) {
     LASTINPUTINFO lii;
+    DWORD now, idle;
     lii.cbSize = sizeof lii;
     if (!GetLastInputInfo(&lii)) return -1;
-    return (int)((GetTickCount() - lii.dwTime) / 1000);
+    now = GetTickCount();
+    idle = now - lii.dwTime; /* soustraction non signee : juste meme apres 49,7 jours */
+    return (int)(idle / 1000);
 }
 
 /* Titre de la fenetre active, en UTF-8. Vide si indisponible. */

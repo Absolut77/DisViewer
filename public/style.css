@@ -2,8 +2,6 @@
 
 :root {
   --face: #f0f0f0;
-  --face-2: #e4e9f0;
-  --white: #ffffff;
   --ink: #1a1a1a;
   --navy: #0b2a54;
   --muted: #4c5a6b;
@@ -12,11 +10,9 @@
   --line-soft: #b9c6d4;
   --grid: #dfe5ec;
   --sel: #cce4ff;
-  --blue: #2f6fb5;
   --link: #0b5cad;
   --ok: #157a3a;
   --err: #b3261e;
-  --icon: #2f6fb5;
 }
 
 * {
