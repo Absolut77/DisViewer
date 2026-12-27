@@ -1,7 +1,7 @@
 # DisViewer
 
 Serveur web qui affiche les clients connectés et leur statut.
-Le client est un exécutable autonome (Go, bibliothèque standard seule).
+Le client est un exécutable minuscule en C, sans dépendance externe.
 Le serveur est en Node.js, sans aucune dépendance externe.
 
 ## Lancer le serveur
@@ -15,24 +15,27 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
 
 ## Compiler le client
 
-Il faut Go (1.21 ou plus récent).
+Il faut un compilateur C.
+
+Windows (MinGW-w64 : MSYS2, ou w64devkit), dans le dossier `client` :
 
 ```bash
-cd client
-CGO_ENABLED=0 go build -o disviewer-client .       # Linux / macOS
-CGO_ENABLED=0 go build -o disviewer-client.exe .   # Windows
+gcc -Os -s -o disviewer-client.exe main.c -lwinhttp
 ```
 
-Depuis Linux ou macOS, pour produire un exécutable Windows :
+Linux / macOS :
 
 ```bash
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o disviewer-client.exe .
+cc -Os -s -o disviewer-client main.c
 ```
 
-`CGO_ENABLED=0` donne un exécutable entièrement statique : il n'a besoin
-d'aucune bibliothèque ni d'aucun logiciel installé sur l'ordinateur cible.
-Pour un Mac avec puce Apple : `GOOS=darwin GOARCH=arm64`.
-Le résultat est un seul fichier exécutable (environ 10 Mo).
+Résultat : un seul fichier d'environ 15 Ko sur Windows, 18 Ko sur Linux.
+L'exécutable Windows n'utilise que des fichiers déjà présents dans Windows 10/11
+(`WINHTTP.dll`, `KERNEL32.dll`, le runtime C universel). Rien d'autre à
+installer sur l'ordinateur cible.
+
+Le client utilise WinHTTP sous Windows, et les sockets sous Linux/macOS.
+Il fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
 
 ## Lancer le client
 
