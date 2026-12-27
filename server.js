@@ -512,14 +512,20 @@ function handleBuild(req, res) {
   });
 }
 
-// POST /api/client/command { id, action, text } -> met un ordre en attente pour un client.
+// POST /api/client/command { ids: [...], action, text } (ou { id, ... }) ->
+// met un ordre en attente pour un ou plusieurs clients.
 function handleClientCommand(req, res) {
   readJsonBody(req, 4096, (err, body) => {
     if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
 
-    const id = typeof body.id === "string" ? body.id.trim() : "";
-    const stream = clientStreams.get(id);
-    if (!id || !stream || !clients.has(id)) {
+    let ids = [];
+    if (Array.isArray(body.ids)) {
+      ids = body.ids.filter((v) => typeof v === "string").map((v) => v.trim());
+    } else if (typeof body.id === "string") {
+      ids = [body.id.trim()];
+    }
+    ids = [...new Set(ids.filter(Boolean))].slice(0, 100);
+    if (ids.length === 0) {
       return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
     }
     if (body.action !== "message") {
@@ -528,13 +534,25 @@ function handleClientCommand(req, res) {
     const text = cleanText(body.text, "", 500);
     if (!text) return sendJson(res, 400, { ok: false, error: "Message vide." });
 
-    // Remis au client dans la reponse de son prochain /api/client/status.
-    const queue = pendingOrders.get(id) || [];
-    if (queue.length >= 20) queue.shift();
-    queue.push({ action: "message", text });
-    pendingOrders.set(id, queue);
-    console.log(`Message mis en attente pour le client ${id}`);
-    sendJson(res, 200, { ok: true });
+    // Remis a chaque client dans la reponse de son prochain /api/client/status.
+    const sent = [];
+    const offline = [];
+    for (const id of ids) {
+      if (!clientStreams.has(id) || !clients.has(id)) {
+        offline.push(id);
+        continue;
+      }
+      const queue = pendingOrders.get(id) || [];
+      if (queue.length >= 20) queue.shift();
+      queue.push({ action: "message", text });
+      pendingOrders.set(id, queue);
+      sent.push(id);
+    }
+    if (sent.length === 0) {
+      return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
+    }
+    console.log(`Message mis en attente pour ${sent.length} client(s) : ${sent.join(", ")}`);
+    sendJson(res, 200, { ok: true, sent, offline });
   });
 }
 

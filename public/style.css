@@ -702,6 +702,103 @@ td.caption {
   white-space: pre-wrap;
 }
 
+/* ---------- Sélection dans la liste des clients ---------- */
+
+.select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 1.15rem;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.012);
+}
+
+.select-count {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.select-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.select-bar button {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.52rem 1rem;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease,
+    filter 0.15s ease;
+}
+
+.select-bar button:hover:not(:disabled) {
+  border-color: rgba(92, 141, 245, 0.5);
+  background: rgba(92, 141, 245, 0.1);
+  color: #fff;
+}
+
+.select-bar button.primary-btn {
+  border: 0;
+  color: #fff;
+  background: linear-gradient(180deg, #6b9dff 0%, #4d7ff0 100%);
+  box-shadow:
+    0 10px 22px -12px rgba(77, 127, 240, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.select-bar button.primary-btn:hover:not(:disabled) {
+  border: 0;
+  background: linear-gradient(180deg, #6b9dff 0%, #4d7ff0 100%);
+  color: #fff;
+  filter: brightness(1.07);
+}
+
+.select-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+th.check,
+td.check {
+  width: 38px;
+  padding-right: 0.15rem;
+}
+
+th.check input,
+td.check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+td.check input:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+tbody tr.selected {
+  background: rgba(92, 141, 245, 0.075);
+}
+
+tbody tr.selected:hover {
+  background: rgba(92, 141, 245, 0.1);
+}
+
 /* ---------- Menu contextuel et fenêtre client ---------- */
 
 body.modal-open {

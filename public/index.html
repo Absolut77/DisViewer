@@ -100,10 +100,28 @@
           <div class="summary" id="summary">Aucun client connecté</div>
 
           <section class="panel">
+            <div class="select-bar" id="select-bar" hidden>
+              <span class="select-count" id="select-count">Aucun client sélectionné</span>
+              <div class="select-actions">
+                <button type="button" id="select-message" class="primary-btn" disabled>
+                  Envoyer un message
+                </button>
+                <button type="button" id="select-clear" class="ghost-btn" hidden>
+                  Tout décocher
+                </button>
+              </div>
+            </div>
             <div class="table-wrap">
               <table id="clients-table" hidden>
                 <thead>
                   <tr>
+                    <th class="check">
+                      <input
+                        type="checkbox"
+                        id="check-all"
+                        aria-label="Sélectionner tous les clients connectés"
+                      />
+                    </th>
                     <th>Client</th>
                     <th>Statut</th>
                     <th>Utilisateur</th>
@@ -199,7 +217,7 @@
           <section class="modal-section">
             <h3>Main</h3>
             <p class="modal-hint">
-              Envoie un message : il s’affiche dans une boîte de dialogue sur le poste du client.
+              Envoie un message : il s’affiche dans une boîte de dialogue sur chaque poste client.
             </p>
             <label class="modal-field" for="msg-text">Message</label>
             <textarea

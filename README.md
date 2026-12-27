@@ -60,11 +60,15 @@ Une barre à gauche donne accès à trois onglets :
   ping moyen) et liste des clients connectés en ce moment.
 - **Clients** : tableau complet de tous les clients (statut, utilisateur,
   système, provenance, IP, ping, inactivité, fenêtre active, connexion).
-  Un clic droit sur un client ouvre le menu « Ouvrir le client », qui
-  affiche une fenêtre d'interactions (à fermer avec la croix en haut à
-  droite ou le bouton « Fermer » en bas). Section **Main** : un message
-  à envoyer ; il s'affiche dans une boîte de dialogue Windows sur le
-  poste du client.
+  Chaque ligne a une case à cocher ; la case de l'en-tête coche ou décoche
+  tous les clients connectés. La barre de sélection indique le nombre de
+  clients cochés et propose « Envoyer un message » (un seul message pour
+  tous les clients cochés) et « Tout décocher ».
+  Un double-clic sur une ligne, ou un clic droit puis « Ouvrir le client »,
+  affiche la fenêtre d'interactions du client (à fermer avec la croix en
+  haut à droite ou le bouton « Fermer » en bas). Section **Main** : un
+  message à envoyer ; il s'affiche dans une boîte de dialogue Windows sur
+  chaque poste client concerné.
 - **Builder** : création du client (adresse, port, mutex avec bouton
   « Générer », compilation, téléchargement de l'exécutable Windows).
 
@@ -76,9 +80,10 @@ Pages et points d'entrée :
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
 - `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
 - `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
-- `POST /api/client/command` : met un ordre en attente pour un client connecté
-  (`{"id": ..., "action": "message", "text": ...}`) ; le client le reçoit
-  dans la réponse de son prochain statut (toutes les 2 s).
+- `POST /api/client/command` : met un ordre en attente pour un ou plusieurs
+  clients connectés (`{"ids": [...], "action": "message", "text": ...}`, ou
+  `id` seul) ; réponse `{"ok": true, "sent": [...], "offline": [...]}`. Chaque
+  client reçoit l'ordre dans la réponse de son prochain statut (toutes les 2 s).
 - `GET /api/clients` : liste des clients au format JSON.
 
 ## Compiler le client (Windows uniquement)

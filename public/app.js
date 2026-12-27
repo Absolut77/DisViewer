@@ -42,11 +42,17 @@ const tableEl = document.getElementById("clients-table");
 const tbody = document.getElementById("clients-body");
 const emptyEl = document.getElementById("empty");
 const cmdEl = document.getElementById("cmd-example");
+const checkAll = document.getElementById("check-all");
+const selectBar = document.getElementById("select-bar");
+const selectCount = document.getElementById("select-count");
+const selectMessage = document.getElementById("select-message");
+const selectClear = document.getElementById("select-clear");
 
 cmdEl.textContent = `disviewer-client -server ${location.origin}`;
 
 let clients = [];
 let updatedAt = Date.now();
+const selectedIds = new Set();
 
 /* ------------------------------------------------------------------ */
 /* Onglets                                                             */
@@ -107,10 +113,14 @@ function el(tag, text, className) {
   return node;
 }
 
-function buildGeoCell(client) {
-  const td = document.createElement("td");
-  const wrap = el("span", "", "geo");
+function fillGeo(td, client) {
+  let label = client.country;
+  if (!label) label = client.status === "offline" ? "—" : "Recherche…";
+  const key = `${client.countryCode || ""}|${label}`;
+  if (td.dataset.geoKey === key) return;
+  td.dataset.geoKey = key;
 
+  const wrap = el("span", "", "geo");
   if (client.countryCode) {
     const img = document.createElement("img");
     img.className = "flag";
@@ -121,12 +131,8 @@ function buildGeoCell(client) {
     img.addEventListener("error", () => img.remove());
     wrap.append(img);
   }
-
-  let label = client.country;
-  if (!label) label = client.status === "offline" ? "—" : "Recherche…";
   wrap.append(el("span", label));
-  td.append(wrap);
-  return td;
+  td.replaceChildren(wrap);
 }
 
 function idleText(client, now) {
@@ -137,72 +143,128 @@ function idleText(client, now) {
   return `inactif depuis ${formatDuration(idle)}`;
 }
 
-function buildRow(client, now) {
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function buildRow(client) {
   const tr = document.createElement("tr");
   tr.dataset.id = client.id;
-  const online = client.status !== "offline";
+
+  const tdCheck = document.createElement("td");
+  tdCheck.className = "check";
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.className = "row-check";
+  check.setAttribute("aria-label", "Sélectionner ce client");
+  tdCheck.append(check);
 
   const tdClient = document.createElement("td");
-  tdClient.append(
-    el("strong", client.name || "Client sans nom"),
-    el("span", `#${client.id}`, "id")
-  );
+  const name = el("strong", "");
+  const idSpan = el("span", "", "id");
+  tdClient.append(name, idSpan);
 
   const tdStatus = document.createElement("td");
-  tdStatus.append(
-    el(
-      "span",
-      STATUS_LABELS[client.status] || client.status,
-      `badge ${STATUS_CLASS[client.status] || ""}`
-    )
-  );
+  const status = el("span", "", "badge");
+  tdStatus.append(status);
 
   const tdUser = document.createElement("td");
   tdUser.className = "user";
-  tdUser.textContent = client.user || "—";
-  tdUser.title = tdUser.textContent;
 
   const tdOs = document.createElement("td");
-  const osName = client.os && client.os !== "inconnu" ? client.os : "—";
-  tdOs.append(el("span", osName));
-  if (client.arch) tdOs.append(el("span", client.arch, "sub"));
+  const osName = el("span", "");
+  const osArch = el("span", "", "sub");
+  tdOs.append(osName, osArch);
 
+  const tdGeo = document.createElement("td");
   const tdIp = document.createElement("td");
-  tdIp.textContent = client.ip || "—";
-
   const tdPing = document.createElement("td");
-  tdPing.textContent =
-    online && typeof client.pingMs === "number" ? `${client.pingMs} ms` : "—";
-
   const tdIdle = document.createElement("td");
-  tdIdle.textContent = idleText(client, now);
-
   const tdCaption = document.createElement("td");
   tdCaption.className = "caption";
-  if (online) {
-    const caption = client.caption || "Inconnu";
-    tdCaption.textContent = caption;
-    tdCaption.title = caption;
-  } else {
-    tdCaption.textContent = "—";
-  }
-
   const tdSince = document.createElement("td");
-  tdSince.textContent = formatConnection(client, now);
 
   tr.append(
+    tdCheck,
     tdClient,
     tdStatus,
     tdUser,
     tdOs,
-    buildGeoCell(client),
+    tdGeo,
     tdIp,
     tdPing,
     tdIdle,
     tdCaption,
     tdSince
   );
+  // Références gardées : la ligne est mise à jour sur place, sans être recréée
+  // (sinon un double-clic ou une case cochée se perdrait entre deux mises à jour).
+  tr._refs = {
+    name,
+    idSpan,
+    status,
+    user: tdUser,
+    osName,
+    osArch,
+    geo: tdGeo,
+    ip: tdIp,
+    ping: tdPing,
+    idle: tdIdle,
+    caption: tdCaption,
+    since: tdSince,
+    check,
+  };
+  updateRow(tr, client, Date.now());
   return tr;
+}
+
+function updateRow(tr, client, now) {
+  const r = tr._refs;
+  const online = client.status !== "offline";
+
+  setText(r.name, client.name || "Client sans nom");
+  setText(r.idSpan, `#${client.id}`);
+  setText(r.status, STATUS_LABELS[client.status] || client.status);
+  r.status.className = `badge ${STATUS_CLASS[client.status] || ""}`;
+
+  const user = client.user || "—";
+  setText(r.user, user);
+  if (r.user.title !== user) r.user.title = user;
+
+  const osName = client.os && client.os !== "inconnu" ? client.os : "—";
+  setText(r.osName, osName);
+  setText(r.osArch, client.arch || "");
+  r.osArch.hidden = !client.arch;
+
+  fillGeo(r.geo, client);
+  setText(r.ip, client.ip || "—");
+  setText(r.ping, online && typeof client.pingMs === "number" ? `${client.pingMs} ms` : "—");
+  setText(r.idle, idleText(client, now));
+
+  const caption = online ? client.caption || "Inconnu" : "—";
+  setText(r.caption, caption);
+  if (r.caption.title !== caption) r.caption.title = caption;
+  setText(r.since, formatConnection(client, now));
+
+  r.check.checked = selectedIds.has(client.id);
+  r.check.disabled = !online;
+  tr.classList.toggle("selected", r.check.checked);
+}
+
+function updateSelectBar() {
+  const onlineClients = clients.filter((c) => c.status !== "offline");
+  const selectedOnline = onlineClients.filter((c) => selectedIds.has(c.id)).length;
+  const count = selectedIds.size;
+
+  selectCount.textContent =
+    count === 0
+      ? "Aucun client sélectionné"
+      : `${count} client${count > 1 ? "s" : ""} sélectionné${count > 1 ? "s" : ""}`;
+  selectMessage.disabled = count === 0;
+  selectClear.hidden = count === 0;
+  checkAll.disabled = onlineClients.length === 0;
+  checkAll.checked = onlineClients.length > 0 && selectedOnline === onlineClients.length;
+  checkAll.indeterminate = selectedOnline > 0 && selectedOnline < onlineClients.length;
 }
 
 function buildDashItem(client, now) {
@@ -253,13 +315,32 @@ function render() {
     summaryEl.textContent = parts.join(" · ");
   }
 
+  /* Sélection : on garde seulement les clients présents et connectés. */
+  for (const id of [...selectedIds]) {
+    const client = clients.find((c) => c.id === id);
+    if (!client || client.status === "offline") selectedIds.delete(id);
+  }
+
+  selectBar.hidden = clients.length === 0;
   tableEl.hidden = clients.length === 0;
   emptyEl.hidden = clients.length > 0;
 
-  tbody.replaceChildren();
-  for (const client of clients) {
-    tbody.append(buildRow(client, now));
+  const rows = new Map();
+  for (const tr of tbody.children) rows.set(tr.dataset.id, tr);
+  const wanted = new Set(clients.map((c) => c.id));
+  for (const [id, tr] of rows) {
+    if (!wanted.has(id)) tr.remove();
   }
+  clients.forEach((client, index) => {
+    let tr = rows.get(client.id);
+    if (!tr) tr = buildRow(client);
+    else updateRow(tr, client, now);
+    if (tbody.children[index] !== tr) {
+      tbody.insertBefore(tr, tbody.children[index] || null);
+    }
+  });
+
+  updateSelectBar();
 }
 
 function connect() {
@@ -391,7 +472,7 @@ const msgText = document.getElementById("msg-text");
 const msgSend = document.getElementById("msg-send");
 const msgFeedback = document.getElementById("msg-feedback");
 
-let activeClientId = null;
+let activeIds = [];
 let menuClientId = null;
 
 function hideClientMenu() {
@@ -431,13 +512,7 @@ function setMsgFeedback(text, kind) {
   msgFeedback.className = "modal-feedback" + (kind ? ` ${kind}` : "");
 }
 
-function openClientModal(id) {
-  const client = clients.find((c) => c.id === id);
-  if (!client) return;
-  activeClientId = id;
-  clientModalTitle.textContent = client.name || "Client sans nom";
-  const online = client.status !== "offline";
-  clientModalSub.textContent = `#${client.id} · ${online ? "En attente" : "Hors ligne"}`;
+function showClientModal() {
   msgText.value = "";
   setMsgFeedback("", "");
   msgSend.disabled = false;
@@ -446,10 +521,37 @@ function openClientModal(id) {
   msgText.focus();
 }
 
+/* Fenêtre d'un seul client (double-clic ou clic droit). */
+function openClientModal(id) {
+  const client = clients.find((c) => c.id === id);
+  if (!client) return;
+  activeIds = [id];
+  clientModalTitle.textContent = client.name || "Client sans nom";
+  const online = client.status !== "offline";
+  clientModalSub.textContent = `#${client.id} · ${online ? "En attente" : "Hors ligne"}`;
+  showClientModal();
+}
+
+/* Fenêtre pour tous les clients cochés. */
+function openGroupModal() {
+  const targets = clients.filter((c) => c.status !== "offline" && selectedIds.has(c.id));
+  if (targets.length === 0) return;
+  if (targets.length === 1) {
+    openClientModal(targets[0].id);
+    return;
+  }
+  activeIds = targets.map((c) => c.id);
+  clientModalTitle.textContent = `${targets.length} clients sélectionnés`;
+  clientModalSub.textContent = targets
+    .map((c) => c.name || "Client sans nom")
+    .join(" · ");
+  showClientModal();
+}
+
 function closeClientModal() {
   clientModal.hidden = true;
   document.body.classList.remove("modal-open");
-  activeClientId = null;
+  activeIds = [];
 }
 
 clientMenuOpen.addEventListener("click", () => {
@@ -462,8 +564,8 @@ clientModalX.addEventListener("click", closeClientModal);
 clientModalClose.addEventListener("click", closeClientModal);
 
 async function sendMessageToClient() {
-  const id = activeClientId;
-  if (!id) return;
+  const ids = activeIds.slice();
+  if (ids.length === 0) return;
   const text = msgText.value.trim();
   if (!text) {
     setMsgFeedback("Écris un message.", "err");
@@ -476,7 +578,7 @@ async function sendMessageToClient() {
     const res = await fetch("/api/client/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, action: "message", text }),
+      body: JSON.stringify({ ids, action: "message", text }),
     });
     let data = null;
     try {
@@ -488,7 +590,13 @@ async function sendMessageToClient() {
       setMsgFeedback((data && data.error) || "Envoi impossible.", "err");
       return;
     }
-    setMsgFeedback("Message envoyé.", "ok");
+    const sent = Array.isArray(data.sent) ? data.sent.length : ids.length;
+    const offline = Array.isArray(data.offline) ? data.offline.length : 0;
+    let feedback = sent > 1 ? `Message envoyé à ${sent} clients.` : "Message envoyé.";
+    if (offline > 0) {
+      feedback += ` ${offline} client${offline > 1 ? "s" : ""} hors ligne, non prévenu${offline > 1 ? "s" : ""}.`;
+    }
+    setMsgFeedback(feedback, sent > 0 ? "ok" : "err");
     msgText.value = "";
   } catch {
     setMsgFeedback("Serveur injoignable.", "err");
@@ -498,3 +606,40 @@ async function sendMessageToClient() {
 }
 
 msgSend.addEventListener("click", sendMessageToClient);
+
+/* ------------------------------------------------------------------ */
+/* Sélection multiple et double-clic dans la liste des clients         */
+/* ------------------------------------------------------------------ */
+
+tbody.addEventListener("change", (event) => {
+  const box = event.target.closest(".row-check");
+  const row = box && box.closest("tr[data-id]");
+  if (!row) return;
+  if (box.checked) selectedIds.add(row.dataset.id);
+  else selectedIds.delete(row.dataset.id);
+  row.classList.toggle("selected", box.checked);
+  updateSelectBar();
+});
+
+// Double-clic sur une ligne : ouvre la fenêtre de ce client.
+tbody.addEventListener("dblclick", (event) => {
+  if (event.target.closest(".check")) return;
+  const row = event.target.closest("tr[data-id]");
+  if (row) openClientModal(row.dataset.id);
+});
+
+checkAll.addEventListener("change", () => {
+  for (const client of clients) {
+    if (client.status === "offline") continue;
+    if (checkAll.checked) selectedIds.add(client.id);
+    else selectedIds.delete(client.id);
+  }
+  render();
+});
+
+selectMessage.addEventListener("click", openGroupModal);
+
+selectClear.addEventListener("click", () => {
+  selectedIds.clear();
+  render();
+});
