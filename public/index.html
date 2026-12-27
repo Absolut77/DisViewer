@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DisViewer — Clients</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f8cff'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'%3ED%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">D</div>
+        <div>
+          <h1>DisViewer</h1>
+          <p class="subtitle">Clients connectés au serveur</p>
+        </div>
+      </div>
+      <div class="live" id="live">
+        <span class="dot"></span>
+        <span id="live-text">Connexion…</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="summary" id="summary">Aucun client connecté</section>
+
+      <section class="panel">
+        <div class="table-wrap">
+          <table id="clients-table" hidden>
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Statut</th>
+                <th>Système</th>
+                <th>Adresse IP</th>
+                <th>Connexion</th>
+              </tr>
+            </thead>
+            <tbody id="clients-body"></tbody>
+          </table>
+        </div>
+
+        <div class="empty" id="empty">
+          <h2>Aucun client connecté</h2>
+          <p>Lance l’exécutable sur l’ordinateur du client :</p>
+          <code id="cmd-example">disviewer-client -server http://…</code>
+          <p class="hint">Le client apparaîtra ici automatiquement, en statut « En attente ».</p>
+        </div>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
