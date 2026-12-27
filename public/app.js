@@ -7,14 +7,24 @@ const STATUS_CLASS = {
   offline: "offline",
 };
 const TAB_TITLES = {
-  dashboard: "Dashboard",
-  clients: "Clients",
-  builder: "Builder",
+  dashboard: {
+    title: "Dashboard",
+    sub: "Vue d’ensemble en temps réel",
+  },
+  clients: {
+    title: "Clients",
+    sub: "Tous les postes enregistrés sur le serveur",
+  },
+  builder: {
+    title: "Builder",
+    sub: "Générer un nouvel exécutable client",
+  },
 };
 
 const liveEl = document.getElementById("live");
 const liveText = document.getElementById("live-text");
 const pageTitle = document.getElementById("page-title");
+const pageSub = document.getElementById("page-sub");
 const navButtons = document.querySelectorAll("#nav button");
 const tabs = document.querySelectorAll(".tab");
 
@@ -50,7 +60,8 @@ function showTab(name) {
   for (const section of tabs) {
     section.classList.toggle("active", section.id === "tab-" + name);
   }
-  pageTitle.textContent = TAB_TITLES[name];
+  pageTitle.textContent = TAB_TITLES[name].title;
+  pageSub.textContent = TAB_TITLES[name].sub;
   if (location.hash !== "#" + name) {
     history.replaceState(null, "", "#" + name);
   }
@@ -146,7 +157,9 @@ function buildRow(client, now) {
   );
 
   const tdUser = document.createElement("td");
+  tdUser.className = "user";
   tdUser.textContent = client.user || "—";
+  tdUser.title = tdUser.textContent;
 
   const tdOs = document.createElement("td");
   const osName = client.os && client.os !== "inconnu" ? client.os : "—";

@@ -5,3 +5,4 @@ client/disviewer-client.exe
 disviewer.zip
 compiler/*
 !compiler/README.txt
+apercu-*.png
