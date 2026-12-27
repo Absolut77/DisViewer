@@ -296,11 +296,31 @@ const buildHost = document.getElementById("build-host");
 const buildPort = document.getElementById("build-port");
 const buildBtn = document.getElementById("build-btn");
 const buildFeedback = document.getElementById("build-feedback");
+const buildMutex = document.getElementById("build-mutex");
+const mutexBtn = document.getElementById("mutex-btn");
+
+async function generateMutex() {
+  mutexBtn.disabled = true;
+  try {
+    const res = await fetch("/api/mutex", { cache: "no-store" });
+    if (!res.ok) throw new Error("http");
+    const data = await res.json();
+    if (!data || typeof data.mutex !== "string") throw new Error("bad");
+    buildMutex.value = data.mutex;
+  } catch {
+    buildFeedback.textContent = "Impossible de générer le mutex : serveur injoignable.";
+  } finally {
+    mutexBtn.disabled = false;
+  }
+}
+
+mutexBtn.addEventListener("click", generateMutex);
 
 buildForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const host = buildHost.value.trim();
   const port = Number(buildPort.value);
+  const mutex = buildMutex.value.trim();
 
   if (!host) {
     buildFeedback.textContent = "Indique l’adresse du serveur.";
@@ -310,6 +330,10 @@ buildForm.addEventListener("submit", async (event) => {
     buildFeedback.textContent = "Port invalide (1 à 65535).";
     return;
   }
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(mutex)) {
+    buildFeedback.textContent = "Mutex invalide : clique sur « Générer ».";
+    return;
+  }
 
   buildBtn.disabled = true;
   buildFeedback.textContent = "Compilation en cours…";
@@ -317,7 +341,7 @@ buildForm.addEventListener("submit", async (event) => {
     const res = await fetch("/api/build", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ host, port }),
+      body: JSON.stringify({ host, port, mutex }),
     });
 
     if (!res.ok) {
@@ -341,10 +365,12 @@ buildForm.addEventListener("submit", async (event) => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    buildFeedback.textContent = `Client compilé pour http://${host}:${port}. Téléchargement lancé.`;
+    buildFeedback.textContent = `Client compilé pour http://${host}:${port} (mutex ${mutex}). Téléchargement lancé.`;
   } catch {
     buildFeedback.textContent = "Serveur injoignable.";
   } finally {
     buildBtn.disabled = false;
   }
 });
+
+generateMutex();

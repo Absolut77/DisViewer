@@ -65,6 +65,11 @@
 #ifndef DEFAULT_SERVER
 #define DEFAULT_SERVER "http://localhost:3000"
 #endif
+/* Nom du mutex (une seule instance par poste). Le Builder en genere un
+   a la compilation ; cette valeur est le nom par defaut. */
+#ifndef DEFAULT_MUTEX
+#define DEFAULT_MUTEX "DisViewerClientInstance"
+#endif
 #define RETRY_DELAY_SEC 2
 #define STATUS_INTERVAL_SEC 2
 #define LINE_MAX_LEN 8192
@@ -1023,9 +1028,17 @@ static int win_main(int argc, char **argv) {
 
     if (o.watchdog_pid > 0) return run_watchdog((DWORD)o.watchdog_pid);
 
-    /* Une seule instance a la fois. Le mutex reste ouvert jusqu'a la fin. */
-    mutex = CreateMutexW(NULL, TRUE, L"Local\\DisViewerClientInstance");
-    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    /* Une seule instance a la fois. Le nom du mutex vient du Builder
+       (DEFAULT_MUTEX). Le mutex reste ouvert jusqu'a la fin. */
+    {
+        wchar_t mname[128] = L"Local\\";
+        to_wide(DEFAULT_MUTEX, mname + 6, 128 - 6);
+        mutex = CreateMutexW(NULL, TRUE, mname);
+        if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(mutex);
+            return 0;
+        }
+    }
 
     g_persist_enabled = reg_persist_present();
     to_wide(g_host, g_whost, 256);

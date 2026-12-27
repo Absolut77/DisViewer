@@ -29,10 +29,14 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
    (ou `compiler/bin/gcc.exe`). Autre emplacement possible : variable
    d'environnement `DISVIEWER_CC` avec le chemin complet de gcc.
 2. Dans l'interface, onglet « Builder » : indique l'adresse du serveur
-   (IP ou nom de machine) et le port, puis clique sur « Compiler le client ».
+   (IP ou nom de machine) et le port. Le champ « Mutex » contient un nom
+   généré (MD5 de la date et de l'heure exacte) ; le bouton « Générer » en
+   crée un nouveau à chaque clic. Puis clique sur « Compiler le client ».
 3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
    par défaut à l'adresse et au port indiqués. `client/main.c` n'est pas
-   modifié : l'adresse est intégrée à la compilation.
+   modifié : l'adresse et le mutex sont intégrés à la compilation.
+   Deux clients avec le même mutex ne peuvent pas tourner en même temps
+   sur le même poste : le second lancement s'arrête tout de suite.
 
 Si le compilateur est absent, le serveur affiche un message clair.
 
@@ -44,8 +48,8 @@ Une barre à gauche donne accès à trois onglets :
   ping moyen) et liste des clients connectés en ce moment.
 - **Clients** : tableau complet de tous les clients (statut, utilisateur,
   système, provenance, IP, ping, inactivité, fenêtre active, connexion).
-- **Builder** : création du client (adresse, port, compilation,
-  téléchargement de l'exécutable Windows).
+- **Builder** : création du client (adresse, port, mutex avec bouton
+  « Générer », compilation, téléchargement de l'exécutable Windows).
 
 Pages et points d'entrée :
 
@@ -53,7 +57,8 @@ Pages et points d'entrée :
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client.
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
-- `POST /api/build` : compile le client (`{"host": ..., "port": ...}`).
+- `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
+- `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
 - `GET /api/clients` : liste des clients au format JSON.
 
 ## Compiler le client
@@ -104,6 +109,9 @@ Une petite fenêtre s'ouvre : « DisViewer — client », l'état de la connexio
     dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) ;
   - il redémarre tout seul s'il est arrêté (un petit processus surveillant
     le relance s'il disparaît).
+
+Une seule instance par poste : si un client avec le même mutex tourne déjà,
+un second lancement s'arrête immédiatement (mutex Windows).
 
 La croix de la fenêtre quitte le client, comme le bouton « Quitter et fermer ».
 

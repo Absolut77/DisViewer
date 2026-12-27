@@ -320,6 +320,28 @@ function validateTarget(hostRaw, portRaw) {
   return { host, port, url: `http://${host}:${port}` };
 }
 
+// Verifie le nom du mutex. Rend { mutex } ou { error }.
+function validateMutex(raw) {
+  const mutex = typeof raw === "string" ? raw.trim() : "";
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(mutex)) {
+    return { error: "Mutex invalide (3 à 64 caractères : lettres, chiffres, - ou _)." };
+  }
+  return { mutex };
+}
+
+// Genere un nom de mutex : MD5 de la date et de l'heure exacte (millisecondes).
+let lastMutexTime = 0;
+function generateMutex() {
+  const t = Math.max(Date.now(), lastMutexTime + 1);
+  lastMutexTime = t;
+  const d = new Date(t);
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  const stamp =
+    `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ` +
+    `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  return crypto.createHash("md5").update(stamp).digest("hex");
+}
+
 function sendJson(res, status, payload) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(payload));
@@ -356,13 +378,16 @@ function readJsonBody(req, limit, callback) {
   });
 }
 
-// POST /api/build { host, port } -> renvoie l'executable Windows compile.
+// POST /api/build { host, port, mutex } -> renvoie l'executable Windows compile.
 function handleBuild(req, res) {
   readJsonBody(req, 4096, (err, body) => {
     if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
 
     const target = validateTarget(body.host, body.port);
     if (target.error) return sendJson(res, 400, { ok: false, error: target.error });
+
+    const mutexCheck = validateMutex(body.mutex);
+    if (mutexCheck.error) return sendJson(res, 400, { ok: false, error: mutexCheck.error });
 
     const gcc = findCompiler();
     if (!gcc) {
@@ -379,7 +404,11 @@ function handleBuild(req, res) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-build-"));
     const cfgPath = path.join(dir, "build_config.h");
     const outPath = path.join(dir, "disviewer-client.exe");
-    fs.writeFileSync(cfgPath, `#define DEFAULT_SERVER "${target.url}"\n`, "utf8");
+    fs.writeFileSync(
+      cfgPath,
+      `#define DEFAULT_SERVER "${target.url}"\n#define DEFAULT_MUTEX "${mutexCheck.mutex}"\n`,
+      "utf8"
+    );
 
     const args = [
       "-Os",
@@ -410,7 +439,7 @@ function handleBuild(req, res) {
           });
         } else {
           const data = fs.readFileSync(outPath);
-          console.log(`Client compilé pour ${target.url} (${data.length} octets)`);
+          console.log(`Client compilé pour ${target.url}, mutex ${mutexCheck.mutex} (${data.length} octets)`);
           res.writeHead(200, {
             "Content-Type": "application/octet-stream",
             "Content-Disposition": 'attachment; filename="disviewer-client.exe"',
@@ -469,6 +498,10 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname === "/api/mutex") {
+    sendJson(res, 200, { ok: true, mutex: generateMutex() });
+    return;
+  }
   if (pathname === "/api/client/stream") return handleClientStream(req, res, url.searchParams);
   if (pathname === "/api/client/status") return handleClientStatus(req, res, url.searchParams);
   if (pathname === "/api/events") return handleDashboardStream(req, res);

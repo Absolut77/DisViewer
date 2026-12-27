@@ -136,6 +136,7 @@
             <p class="hint">
               Compile <code>client/main.c</code> sur le serveur, avec l’adresse et le port
               indiqués comme serveur par défaut, puis télécharge l’exécutable Windows.
+              Le mutex empêche deux lancements sur le même poste.
             </p>
             <form id="build-form" class="build-form">
               <label>
@@ -152,6 +153,21 @@
                 <span>Port</span>
                 <input id="build-port" type="number" min="1" max="65535" value="3000" required />
               </label>
+              <div class="mutex-field">
+                <label for="build-mutex">Mutex (une seule instance par poste)</label>
+                <div class="mutex-row">
+                  <input
+                    id="build-mutex"
+                    type="text"
+                    placeholder="Clique sur « Générer »"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="64"
+                    required
+                  />
+                  <button type="button" id="mutex-btn" class="ghost-btn">Générer</button>
+                </div>
+              </div>
               <button type="submit" id="build-btn">Compiler le client</button>
             </form>
             <p class="feedback" id="build-feedback"></p>
