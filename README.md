@@ -58,7 +58,10 @@ Si le compilateur est absent, le serveur affiche un message clair.
 
 ## Interface
 
-Une barre à gauche donne accès à trois onglets :
+L'interface reprend le style d'un panneau Windows classique : barre de
+titre bleu clair, cadres gris, listes blanches quadrillées et icônes.
+
+Une barre latérale à gauche, avec une icône par entrée, donne accès à trois onglets :
 
 - **Dashboard** : vue d'ensemble (clients connectés, hors ligne, total,
   ping moyen) et liste des clients connectés en ce moment.
@@ -71,14 +74,18 @@ Une barre à gauche donne accès à trois onglets :
   Un double-clic sur une ligne, ou un clic droit puis « Ouvrir le client »,
   ouvre une fenêtre flottante pour ce client, comme une fenêtre Windows. On
   peut en ouvrir plusieurs à la fois : chaque fenêtre se déplace par sa
-  barre de titre, se redimensionne par son coin, se réduit avec « — » et
-  s'agrandit par un double-clic sur sa barre de titre. Une barre des tâches
+  barre de titre (« Control : [poste / utilisateur], Socket : [id]. »),
+  se redimensionne par son coin, se réduit avec « — », s'agrandit avec
+  « □ » ou par un double-clic sur sa barre de titre. Chaque fenêtre a un
+  menu à gauche, avec une icône par fonction (dossier pour Fichiers,
+  globe pour Réseau, etc.), doublé des mêmes onglets en haut à droite.
+  Une barre des tâches
   en bas de l'onglet Clients liste les fenêtres ouvertes : un clic amène la
   fenêtre au premier plan (ou la réduit), « × » la ferme, « Tout fermer »
   ferme toutes les fenêtres. Les fenêtres restent dans l'onglet Clients.
-  En haut de chaque fenêtre : « Reconnecter » (relance la connexion de
+  Sous la barre de titre : « Reconnecter » (relance la connexion de
   l'agent) et « Mettre à jour » (mise à jour signée, voir plus bas).
-  Chaque fenêtre a ses propres onglets :
+  Chaque fenêtre a ses propres fonctions :
   - **Message** : un message à envoyer ; il s'affiche dans une boîte de
     dialogue Windows sur le poste.
   - **Système** : charge processeur et mémoire vive en direct (jauges et

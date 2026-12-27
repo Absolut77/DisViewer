@@ -27,6 +27,7 @@ const pageTitle = document.getElementById("page-title");
 const pageSub = document.getElementById("page-sub");
 const navButtons = document.querySelectorAll("#nav button");
 const tabs = document.querySelectorAll(".tab");
+const clientsCount = document.getElementById("clients-count");
 
 /* --- Dashboard --- */
 const statOnline = document.getElementById("stat-online");
@@ -165,6 +166,7 @@ function buildRow(client) {
   tdCheck.append(check);
 
   const tdClient = document.createElement("td");
+  tdClient.className = "client-cell";
   const name = el("strong", "");
   const idSpan = el("span", "", "id");
   tdClient.append(name, idSpan);
@@ -313,6 +315,7 @@ function render() {
   }
 
   /* Clients */
+  clientsCount.textContent = clients.length ? ` (${clients.length})` : "";
   if (clients.length === 0) {
     summaryEl.textContent = "Aucun client connecté";
   } else {
@@ -521,7 +524,7 @@ const AUDIT_LABELS = {
 };
 
 const ROLE_NAMES = [
-  "title", "sub", "reconnect", "update", "minimize", "close", "close2", "tabs", "footer",
+  "title", "sub", "reconnect", "update", "minimize", "maximize", "close", "close2", "tabs", "footer",
   "msg-text", "msg-send", "msg-feedback", "info-body",
   "meter-cpu", "meter-cpu-val", "meter-mem", "meter-mem-val", "monitor-canvas",
   "fbProcs", "tbProcs", "fbSvc", "tbSvc", "fbStartup", "tbStartup", "fbNet", "tbNet",
@@ -612,7 +615,7 @@ function collectRefs(root) {
   for (const role of ROLE_NAMES) {
     refs[role] = root.querySelector(`[data-role="${role}"]`);
   }
-  refs.tabButtons = root.querySelectorAll('[data-role="tabs"] button');
+  refs.tabButtons = root.querySelectorAll('[data-role="tabs"] button, [data-role="tree"] button');
   refs.panes = root.querySelectorAll(".pane[data-pane]");
   return refs;
 }
@@ -654,7 +657,7 @@ function openClientWindow(id) {
   el.style.top = `${Math.max(8, Math.min(56 + offset, window.innerHeight - height - 64))}px`;
   el.style.zIndex = String(++zTop);
 
-  win.refs.title.textContent = client.name || "Client sans nom";
+  win.refs.title.textContent = windowTitle(client);
   win.refs["files-path"].value = win.filesPath;
 
   bindWindow(win);
@@ -764,6 +767,12 @@ function clampWindows() {
   }
 }
 
+function windowTitle(client) {
+  const name = client.name || "Client sans nom";
+  const user = client.user || "—";
+  return `Control : [${name} / ${user}], Socket : [${client.id}].`;
+}
+
 function updateWindowHeader(win) {
   const client = winClient(win);
   const r = win.refs;
@@ -774,9 +783,9 @@ function updateWindowHeader(win) {
     updateTaskbar();
     return;
   }
-  r.title.textContent = client.name || "Client sans nom";
+  r.title.textContent = windowTitle(client);
   const online = client.status !== "offline";
-  r.sub.textContent = `#${client.id} · ${agentLabel(client)} · ${online ? "En attente" : "Hors ligne"}`;
+  r.sub.textContent = `${agentLabel(client)} · ${online ? "En attente" : "Hors ligne"}`;
   r.reconnect.disabled = !online;
   r.update.disabled = !online;
   updateTaskbar();
@@ -836,6 +845,7 @@ function bindWindow(win) {
   r.close.addEventListener("click", () => closeWindow(win));
   r.close2.addEventListener("click", () => closeWindow(win));
   r.minimize.addEventListener("click", () => minimizeWindow(win));
+  r.maximize.addEventListener("click", () => win.el.classList.toggle("max"));
 
   r["files-open"].addEventListener("click", () => {
     win.filesPath = r["files-path"].value.trim() || "C:\\";
@@ -1139,7 +1149,7 @@ function drawMonitor(win) {
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = "rgba(255,255,255,0.07)";
+  ctx.strokeStyle = "rgba(0,0,0,0.12)";
   ctx.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
     const y = Math.round((h * i) / 4) + 0.5;
@@ -1162,8 +1172,8 @@ function drawMonitor(win) {
     });
     ctx.stroke();
   };
-  plot("cpu", "#6b9dff");
-  plot("mem", "#3ad29f");
+  plot("cpu", "#2f6fb5");
+  plot("mem", "#2e9e5b");
 }
 
 /* ---- Listes en lecture seule ---- */
