@@ -64,6 +64,9 @@ Une petite fenêtre s'ouvre : « DisViewer — client », l'état de la connexio
 
 La croix de la fenêtre quitte le client, comme le bouton « Quitter et fermer ».
 
+Au retour de veille de l'ordinateur, le client se reconnecte immédiatement,
+sans attendre.
+
 Sur Linux / macOS, le client reste une version console : `Ctrl+C` l'arrête.
 
 ## Infos affichées dans l'interface

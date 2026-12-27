@@ -481,6 +481,12 @@ static wchar_t w_name[256];
 static HINTERNET g_status_session = NULL;
 static wchar_t g_whost[256];
 
+/* Numero de la connexion en cours. Au reveil, on incremente ce numero :
+ * une nouvelle connexion demarre tout de suite, l'ancienne est abandonnee. */
+static volatile int g_gen = 0;
+
+static void start_stream_thread(void);
+
 static void to_wide(const char *src, wchar_t *dst, int dstlen) {
     if (MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dstlen) <= 0) dst[0] = 0;
 }
@@ -737,6 +743,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_last_ping = (int)wp;
             update_status_label();
             return 0;
+        case WM_POWERBROADCAST:
+            /* Retour de veille : on se reconnecte tout de suite. */
+            if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND ||
+                wp == PBT_APMRESUMECRITICAL) {
+                start_stream_thread();
+                return TRUE;
+            }
+            break;
         case WM_DESTROY:
             tray_remove();
             PostQuitMessage(0);
@@ -821,8 +835,10 @@ static int gui_message_loop(void) {
     return (int)msg.wParam;
 }
 
-/* Flux principal : reste connecte et lit les evenements. */
-static void run_stream(void) {
+/* Flux principal : reste connecte et lit les evenements.
+ * "gen" est le numero de cette connexion. Si g_gen change (reveil de
+ * l'ordinateur), cette connexion est abandonnee sans toucher au statut. */
+static void run_stream(int gen) {
     wchar_t wpath[1024];
     HINTERNET session = NULL;
     HINTERNET conn = NULL;
@@ -833,12 +849,13 @@ static void run_stream(void) {
     char buf[2048];
     DWORD n = 0;
 
+    if (gen != g_gen) return;
     to_wide(g_stream_path, wpath, 1024);
 
     session = WinHttpOpen(L"DisViewer/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
-        report_status(STATUS_RETRY);
+        if (gen == g_gen) report_status(STATUS_RETRY);
         return;
     }
     /* Recevoir 60 s : le serveur envoie un signe de vie toutes les 20 s. */
@@ -847,7 +864,7 @@ static void run_stream(void) {
     conn = WinHttpConnect(session, g_whost, (INTERNET_PORT)g_port, 0);
     if (!conn) {
         WinHttpCloseHandle(session);
-        report_status(STATUS_RETRY);
+        if (gen == g_gen) report_status(STATUS_RETRY);
         return;
     }
 
@@ -856,7 +873,7 @@ static void run_stream(void) {
     if (!req) {
         WinHttpCloseHandle(conn);
         WinHttpCloseHandle(session);
-        report_status(STATUS_RETRY);
+        if (gen == g_gen) report_status(STATUS_RETRY);
         return;
     }
     WinHttpAddRequestHeaders(req, L"Accept: text/event-stream\r\nCache-Control: no-cache",
@@ -864,13 +881,15 @@ static void run_stream(void) {
 
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req, NULL)) {
+        if (gen == g_gen) report_status(STATUS_RETRY);
         goto cleanup;
     }
 
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                         WINHTTP_NO_HEADER_INDEX);
-    if (status != 200) {
+    if (status != 200 || gen != g_gen) {
+        if (gen == g_gen) report_status(STATUS_RETRY);
         goto cleanup;
     }
 
@@ -883,8 +902,10 @@ static void run_stream(void) {
         if (n == 0) break;
         feed_lines(&reader, buf, n);
     }
-    g_connected = 0;
-    report_status(STATUS_RETRY);
+    if (gen == g_gen) {
+        g_connected = 0;
+        report_status(STATUS_RETRY);
+    }
 
 cleanup:
     WinHttpCloseHandle(req);
@@ -946,15 +967,28 @@ static int send_status(int idle, const char *caption, int ping) {
 }
 
 static DWORD WINAPI stream_thread(LPVOID arg) {
-    (void)arg;
+    int gen = (int)(intptr_t)arg;
     for (;;) {
-        report_status(STATUS_CONNECTING);
-        run_stream();
+        if (gen != g_gen) return 0;
+        run_stream(gen);
+        if (gen != g_gen) return 0;
         g_connected = 0;
         report_status(STATUS_RETRY);
         sleep_seconds(RETRY_DELAY_SEC);
+        if (gen != g_gen) return 0;
     }
     return 0;
+}
+
+/* Ouvre une nouvelle connexion tout de suite, sans attendre.
+ * Utilise au demarrage et au reveil de l'ordinateur. */
+static void start_stream_thread(void) {
+    int gen = ++g_gen;
+    HANDLE h;
+    g_connected = 0;
+    report_status(STATUS_CONNECTING);
+    h = CreateThread(NULL, 0, stream_thread, (LPVOID)(intptr_t)gen, 0, NULL);
+    if (h) CloseHandle(h);
 }
 
 static DWORD WINAPI status_thread(LPVOID arg) {
@@ -1026,8 +1060,11 @@ static int win_main(int argc, char **argv) {
 
     if (g_persist_enabled) watchdog_start();
 
-    CreateThread(NULL, 0, stream_thread, NULL, 0, NULL);
-    CreateThread(NULL, 0, status_thread, NULL, 0, NULL);
+    start_stream_thread();
+    {
+        HANDLE h = CreateThread(NULL, 0, status_thread, NULL, 0, NULL);
+        if (h) CloseHandle(h);
+    }
 
     if (o.tray) ShowWindow(g_hwnd, SW_HIDE);
 
