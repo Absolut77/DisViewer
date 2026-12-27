@@ -1481,3 +1481,265 @@ body.modal-open {
     padding: 1.35rem 1rem 2.5rem;
   }
 }
+
+/* ---------- Fenêtres client flottantes et barre des tâches ---------- */
+
+#win-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.client-window {
+  position: fixed;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  min-width: 340px;
+  min-height: 220px;
+  max-height: none;
+  resize: both;
+  overflow: hidden;
+  box-shadow:
+    0 26px 70px -20px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(92, 141, 245, 0.22);
+}
+
+.client-window[hidden] {
+  display: none;
+}
+
+.client-window.active-win {
+  border-color: rgba(92, 141, 245, 0.55);
+}
+
+.client-window.max {
+  left: 8px !important;
+  top: 8px !important;
+  width: calc(100vw - 16px) !important;
+  height: calc(100vh - 62px) !important;
+  resize: none;
+}
+
+.client-window .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+
+.win-head {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.win-head:active {
+  cursor: grabbing;
+}
+
+.win-head .modal-head-actions {
+  cursor: default;
+}
+
+.win-min {
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.32rem 0.6rem !important;
+}
+
+.modal-foot .ghost-btn {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.5rem 0.9rem;
+  cursor: pointer;
+}
+
+.modal-foot .ghost-btn:hover {
+  border-color: rgba(92, 141, 245, 0.45);
+  background: rgba(92, 141, 245, 0.12);
+  color: #fff;
+}
+
+.ctx-menu {
+  z-index: 90;
+}
+
+#group-modal {
+  z-index: 80;
+}
+
+.taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 46px;
+  padding: 0.4rem 0.75rem;
+  background: rgba(13, 17, 23, 0.96);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 -12px 30px -18px rgba(0, 0, 0, 0.85);
+}
+
+.taskbar[hidden] {
+  display: none;
+}
+
+.taskbar-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.taskbar-label svg {
+  width: 15px;
+  height: 15px;
+}
+
+.taskbar-items {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 1px 0;
+}
+
+.task-item {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  max-width: 220px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.task-item:hover {
+  border-color: rgba(92, 141, 245, 0.35);
+}
+
+.task-item.active {
+  border-color: rgba(92, 141, 245, 0.7);
+  background: rgba(92, 141, 245, 0.18);
+}
+
+.task-main {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 190px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.42rem 0.55rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.task-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-main .dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+.task-item.offline .dot {
+  background: #6b7280;
+}
+
+.task-item.minimized .task-main {
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.task-close {
+  flex: 0 0 auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0 0.5rem;
+  cursor: pointer;
+}
+
+.task-close:hover {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fff;
+}
+
+.taskbar-close-all {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.42rem 0.6rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.taskbar-close-all:hover {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fff;
+}
+
+body.clients-tab.has-windows .content {
+  padding-bottom: 4.6rem;
+}
+
+/* Les fenêtres et la barre des tâches restent dans l'onglet Clients. */
+body:not(.clients-tab) .client-window,
+body:not(.clients-tab) .taskbar {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  .taskbar-label span {
+    display: none;
+  }
+  .client-window {
+    min-width: 280px;
+  }
+}

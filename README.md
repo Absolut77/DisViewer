@@ -69,10 +69,16 @@ Une barre à gauche donne accès à trois onglets :
   clients cochés et propose « Envoyer un message » (un seul message pour
   tous les clients cochés) et « Tout décocher ».
   Un double-clic sur une ligne, ou un clic droit puis « Ouvrir le client »,
-  affiche la fenêtre d'interactions du client (à fermer avec la croix en
-  haut à droite ou le bouton « Fermer » en bas). En haut : « Reconnecter »
-  (relance la connexion de l'agent) et « Mettre à jour » (mise à jour
-  signée, voir plus bas). Pour un seul client, la fenêtre a des onglets :
+  ouvre une fenêtre flottante pour ce client, comme une fenêtre Windows. On
+  peut en ouvrir plusieurs à la fois : chaque fenêtre se déplace par sa
+  barre de titre, se redimensionne par son coin, se réduit avec « — » et
+  s'agrandit par un double-clic sur sa barre de titre. Une barre des tâches
+  en bas de l'onglet Clients liste les fenêtres ouvertes : un clic amène la
+  fenêtre au premier plan (ou la réduit), « × » la ferme, « Tout fermer »
+  ferme toutes les fenêtres. Les fenêtres restent dans l'onglet Clients.
+  En haut de chaque fenêtre : « Reconnecter » (relance la connexion de
+  l'agent) et « Mettre à jour » (mise à jour signée, voir plus bas).
+  Chaque fenêtre a ses propres onglets :
   - **Message** : un message à envoyer ; il s'affiche dans une boîte de
     dialogue Windows sur le poste.
   - **Système** : charge processeur et mémoire vive en direct (jauges et
@@ -97,8 +103,9 @@ Une barre à gauche donne accès à trois onglets :
   - **Notes** : note interne sur le poste (enregistrée côté serveur).
   - **Journal** : dernières actions envoyées à ce client et réponses de la
     personne au poste.
-  Pour plusieurs clients cochés, la fenêtre garde le message groupé et
-  « Reconnecter ».
+  Pour plusieurs clients cochés, « Envoyer un message » ouvre une petite
+  fenêtre séparée : message groupé et « Reconnecter » pour tous les clients
+  cochés.
 - **Builder** : création du client (adresse, port, mutex avec bouton
   « Générer », compilation, téléchargement de l'exécutable Windows).
 

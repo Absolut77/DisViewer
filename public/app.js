@@ -68,6 +68,7 @@ function showTab(name) {
   }
   pageTitle.textContent = TAB_TITLES[name].title;
   pageSub.textContent = TAB_TITLES[name].sub;
+  document.body.classList.toggle("clients-tab", name === "clients");
   if (location.hash !== "#" + name) {
     history.replaceState(null, "", "#" + name);
   }
@@ -349,10 +350,7 @@ function render() {
 
   updateSelectBar();
 
-  if (!clientModal.hidden) {
-    updateModalSub();
-    if (singleId && activePane === "systeme") updateMonitor();
-  }
+  updateOpenWindows();
 }
 
 function connect() {
@@ -473,58 +471,25 @@ buildForm.addEventListener("submit", async (event) => {
 generateMutex();
 
 /* ------------------------------------------------------------------ */
-/* Fenêtre client : message, infos, listes, fichiers, écran, terminal  */
+/* Fenêtres client flottantes, barre des tâches, message groupé        */
 /* ------------------------------------------------------------------ */
 
 const clientMenu = document.getElementById("client-menu");
 const clientMenuOpen = document.getElementById("client-menu-open");
-const clientModal = document.getElementById("client-modal");
-const clientModalTitle = document.getElementById("client-modal-title");
-const clientModalSub = document.getElementById("client-modal-sub");
-const clientModalX = document.getElementById("client-modal-x");
-const clientModalClose = document.getElementById("client-modal-close");
-const msgText = document.getElementById("msg-text");
-const msgSend = document.getElementById("msg-send");
-const msgFeedback = document.getElementById("msg-feedback");
-const modalFeedback = document.getElementById("modal-feedback");
-const modalTabs = document.getElementById("modal-tabs");
-const modalTabButtons = modalTabs.querySelectorAll("button");
-const modalPanes = document.querySelectorAll("#client-modal .pane");
-const clientReconnect = document.getElementById("client-reconnect");
-const clientUpdate = document.getElementById("client-update");
-const infoBody = document.getElementById("info-body");
-const meterCpu = document.getElementById("meter-cpu");
-const meterCpuVal = document.getElementById("meter-cpu-val");
-const meterMem = document.getElementById("meter-mem");
-const meterMemVal = document.getElementById("meter-mem-val");
-const monitorCanvas = document.getElementById("monitor-canvas");
-const fbProcs = document.getElementById("fb-procs");
-const tbProcs = document.getElementById("tb-procs");
-const fbSvc = document.getElementById("fb-svc");
-const tbSvc = document.getElementById("tb-svc");
-const fbStartup = document.getElementById("fb-startup");
-const tbStartup = document.getElementById("tb-startup");
-const fbNet = document.getElementById("fb-net");
-const tbNet = document.getElementById("tb-net");
-const filesPathInput = document.getElementById("files-path");
-const filesOpen = document.getElementById("files-open");
-const filesUpload = document.getElementById("files-upload");
-const filesSend = document.getElementById("files-send");
-const fbFiles = document.getElementById("fb-files");
-const filesReceived = document.getElementById("files-received");
-const tbFiles = document.getElementById("tb-files");
-const screenStart = document.getElementById("screen-start");
-const screenStop = document.getElementById("screen-stop");
-const fbEcran = document.getElementById("fb-ecran");
-const screenImg = document.getElementById("screen-img");
-const shellCmd = document.getElementById("shell-cmd");
-const shellRun = document.getElementById("shell-run");
-const fbShell = document.getElementById("fb-shell");
-const shellOut = document.getElementById("shell-out");
-const noteText = document.getElementById("note-text");
-const noteSave = document.getElementById("note-save");
-const noteFeedback = document.getElementById("note-feedback");
-const auditList = document.getElementById("audit-list");
+const winLayer = document.getElementById("win-layer");
+const winTemplate = document.getElementById("client-window-template");
+const taskbar = document.getElementById("taskbar");
+const taskbarItems = document.getElementById("taskbar-items");
+const taskbarCloseAll = document.getElementById("taskbar-close-all");
+const groupModal = document.getElementById("group-modal");
+const groupTitle = document.getElementById("group-title");
+const groupSub = document.getElementById("group-sub");
+const groupX = document.getElementById("group-x");
+const groupClose = document.getElementById("group-close");
+const groupText = document.getElementById("group-text");
+const groupSend = document.getElementById("group-send");
+const groupReconnect = document.getElementById("group-reconnect");
+const groupFeedback = document.getElementById("group-feedback");
 
 const INFO_LABELS = {
   build: "Version de Windows (build)",
@@ -555,30 +520,27 @@ const AUDIT_LABELS = {
   notice: "Réponse du poste",
 };
 
-// id -> [{ cpu, mem }] : 60 derniers relevés pour le graphique.
+const ROLE_NAMES = [
+  "title", "sub", "reconnect", "update", "minimize", "close", "close2", "tabs", "footer",
+  "msg-text", "msg-send", "msg-feedback", "info-body",
+  "meter-cpu", "meter-cpu-val", "meter-mem", "meter-mem-val", "monitor-canvas",
+  "fbProcs", "tbProcs", "fbSvc", "tbSvc", "fbStartup", "tbStartup", "fbNet", "tbNet",
+  "files-path", "files-open", "files-upload", "files-send", "fbFiles", "files-received", "tbFiles",
+  "screen-start", "screen-stop", "fbEcran", "screen-img",
+  "shell-cmd", "shell-run", "fbShell", "shell-out",
+  "note-text", "note-save", "noteFeedback", "audit-list",
+];
+
+// id client -> fenêtre ouverte
+const openWindows = new Map();
 const monitorHistory = new Map();
-
-let activeIds = [];
-let singleId = null;
-let activePane = "main";
-let filesPath = "C:\\";
-let currentFiles = [];
-let lastFile = null;
-let screenOn = false;
-const collectTimers = {};
-
-function setFb(node, text, kind) {
-  if (!node) return;
-  node.textContent = text || "";
-  node.className = "modal-feedback" + (kind ? ` ${kind}` : "");
-}
-
-function setModalFeedback(text, kind) {
-  modalFeedback.textContent = text || "";
-  modalFeedback.className = "modal-feedback" + (kind ? ` ${kind}` : "");
-}
-
+let focusWinId = null;
+let zTop = 40;
+let cascade = 0;
+let groupIds = [];
 let menuClientId = null;
+
+/* ---- Menu contextuel ---- */
 
 function hideClientMenu() {
   clientMenu.hidden = true;
@@ -595,7 +557,6 @@ function showClientMenu(x, y, id) {
   clientMenu.style.top = `${top}px`;
 }
 
-// Clic droit sur une ligne du tableau : menu « Ouvrir le client ».
 tbody.addEventListener("contextmenu", (event) => {
   const row = event.target.closest("tr[data-id]");
   if (!row) return;
@@ -607,126 +568,361 @@ window.addEventListener("click", (event) => {
   if (!clientMenu.hidden && !clientMenu.contains(event.target)) hideClientMenu();
 });
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") hideClientMenu();
+  if (event.key === "Escape") {
+    hideClientMenu();
+    if (!groupModal.hidden) hideGroupModal();
+  }
 });
-window.addEventListener("resize", hideClientMenu);
+window.addEventListener("resize", () => {
+  hideClientMenu();
+  clampWindows();
+});
 window.addEventListener("scroll", hideClientMenu, true);
-
-function setMsgFeedback(text, kind) {
-  msgFeedback.textContent = text || "";
-  msgFeedback.className = "modal-feedback" + (kind ? ` ${kind}` : "");
-}
-
-function showClientModal() {
-  msgText.value = "";
-  setMsgFeedback("", "");
-  msgSend.disabled = false;
-  clientModal.hidden = false;
-  document.body.classList.add("modal-open");
-}
-
-function modalClient() {
-  if (singleId == null) return null;
-  return clients.find((c) => c.id === singleId) || null;
-}
-
-function updateModalSub() {
-  const client = modalClient();
-  if (!client) {
-    if (singleId == null) {
-      clientReconnect.disabled = false;
-      clientUpdate.disabled = true;
-    }
-    return;
-  }
-  const online = client.status !== "offline";
-  clientModalSub.textContent = `#${client.id} · ${agentLabel(client)} · ${online ? "En attente" : "Hors ligne"}`;
-  clientReconnect.disabled = !online;
-  clientUpdate.disabled = !online;
-}
-
-/* Fenêtre d'un seul client (double-clic ou clic droit). */
-function openClientModal(id) {
-  const client = clients.find((c) => c.id === id);
-  if (!client) return;
-  activeIds = [id];
-  singleId = id;
-  clientModalTitle.textContent = client.name || "Client sans nom";
-  modalTabs.hidden = false;
-  for (const key of Object.keys(collectTimers)) clearTimeout(collectTimers[key]);
-  filesPath = "C:\\";
-  filesPathInput.value = filesPath;
-  currentFiles = [];
-  lastFile = null;
-  screenOn = false;
-  screenImg.hidden = true;
-  screenImg.removeAttribute("src");
-  shellOut.textContent = "";
-  noteText.value = "";
-  for (const node of [fbProcs, fbSvc, fbStartup, fbNet, fbFiles, fbEcran, fbShell, noteFeedback]) {
-    setFb(node, "", "");
-  }
-  for (const box of [tbProcs, tbSvc, tbStartup, tbNet, tbFiles, infoBody]) box.replaceChildren();
-  filesReceived.hidden = true;
-  filesReceived.replaceChildren();
-  setModalFeedback("", "");
-  updateModalSub();
-  showClientModal();
-  setPane("main");
-  loadNote();
-  loadAudit();
-}
-
-/* Fenêtre pour tous les clients cochés : message groupé et reconnexion. */
-function openGroupModal() {
-  const targets = clients.filter((c) => c.status !== "offline" && selectedIds.has(c.id));
-  if (targets.length === 0) return;
-  if (targets.length === 1) {
-    openClientModal(targets[0].id);
-    return;
-  }
-  activeIds = targets.map((c) => c.id);
-  singleId = null;
-  modalTabs.hidden = true;
-  clientModalTitle.textContent = `${targets.length} clients sélectionnés`;
-  clientModalSub.textContent = targets.map((c) => c.name || "Client sans nom").join(" · ");
-  clientReconnect.disabled = false;
-  clientUpdate.disabled = true;
-  setModalFeedback("", "");
-  showClientModal();
-  setPane("main");
-}
-
-function closeClientModal() {
-  if (screenOn && singleId) sendOrder({ action: "screen", state: "stop" }, null, "");
-  screenOn = false;
-  clientModal.hidden = true;
-  document.body.classList.remove("modal-open");
-  activeIds = [];
-  singleId = null;
-  setModalFeedback("", "");
-}
 
 clientMenuOpen.addEventListener("click", () => {
   const id = menuClientId;
   hideClientMenu();
-  if (id) openClientModal(id);
+  if (id) openClientWindow(id);
 });
 
-clientModalX.addEventListener("click", closeClientModal);
-clientModalClose.addEventListener("click", closeClientModal);
+/* ---- Petits utilitaires ---- */
 
-/* --------------------------- Ordres ------------------------------- */
+function setFb(node, text, kind) {
+  if (!node) return;
+  node.textContent = text || "";
+  node.className = "modal-feedback" + (kind ? ` ${kind}` : "");
+}
 
-async function sendOrder(body, fb, pendingText) {
-  const ids = activeIds.slice();
-  if (ids.length === 0) return null;
+function setModalFeedback(win, text, kind) {
+  setFb(win.refs.footer, text, kind);
+}
+
+function setMsgFeedback(win, text, kind) {
+  setFb(win.refs["msg-feedback"], text, kind);
+}
+
+function winClient(win) {
+  return clients.find((c) => c.id === win.id) || null;
+}
+
+/* ---- Gestion des fenêtres ---- */
+
+function collectRefs(root) {
+  const refs = {};
+  for (const role of ROLE_NAMES) {
+    refs[role] = root.querySelector(`[data-role="${role}"]`);
+  }
+  refs.tabButtons = root.querySelectorAll('[data-role="tabs"] button');
+  refs.panes = root.querySelectorAll(".pane[data-pane]");
+  return refs;
+}
+
+function openClientWindow(id) {
+  const existing = openWindows.get(id);
+  if (existing) {
+    focusWindow(existing);
+    return existing;
+  }
+  const client = clients.find((c) => c.id === id);
+  if (!client) return null;
+
+  const el = winTemplate.content.firstElementChild.cloneNode(true);
+  const win = {
+    id,
+    el,
+    refs: collectRefs(el),
+    pane: "main",
+    filesPath: "C:\\",
+    currentFiles: [],
+    lastFile: null,
+    screenOn: false,
+    minimized: false,
+    timers: {},
+    taskEl: null,
+    taskName: null,
+  };
+  openWindows.set(id, win);
+  winLayer.append(el);
+
+  /* Taille et position : en cascade, comme des fenêtres Windows. */
+  const width = Math.max(380, Math.min(720, window.innerWidth - 24));
+  const height = Math.max(360, Math.min(600, window.innerHeight - 150));
+  const offset = (cascade++ % 7) * 26;
+  el.style.width = `${width}px`;
+  el.style.height = `${height}px`;
+  el.style.left = `${Math.max(8, Math.min(40 + offset, window.innerWidth - width - 8))}px`;
+  el.style.top = `${Math.max(8, Math.min(56 + offset, window.innerHeight - height - 64))}px`;
+  el.style.zIndex = String(++zTop);
+
+  win.refs.title.textContent = client.name || "Client sans nom";
+  win.refs["files-path"].value = win.filesPath;
+
+  bindWindow(win);
+  addTaskItem(win);
+  updateWindowHeader(win);
+  focusWindow(win);
+  setWindowPane(win, "main");
+  loadNote(win);
+  loadAudit(win);
+  return win;
+}
+
+function addTaskItem(win) {
+  const task = document.createElement("div");
+  task.className = "task-item";
+  const main = document.createElement("button");
+  main.type = "button";
+  main.className = "task-main";
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  const name = document.createElement("span");
+  name.className = "task-name";
+  name.textContent = win.refs.title.textContent;
+  main.append(dot, name);
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "task-close";
+  close.textContent = "×";
+  close.setAttribute("aria-label", "Fermer la fenêtre");
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    closeWindow(win);
+  });
+  main.addEventListener("click", () => {
+    updateTaskbar();
+    if (focusWinId === win.id && !win.minimized) minimizeWindow(win);
+    else focusWindow(win);
+  });
+  task.append(main, close);
+  win.taskEl = task;
+  win.taskName = name;
+  taskbarItems.append(task);
+  updateTaskbar();
+}
+
+function focusWindow(win) {
+  if (!openWindows.has(win.id)) return;
+  if (win.minimized) {
+    win.minimized = false;
+    win.el.hidden = false;
+  }
+  focusWinId = win.id;
+  win.el.style.zIndex = String(++zTop);
+  updateTaskbar();
+}
+
+function minimizeWindow(win) {
+  win.minimized = true;
+  win.el.hidden = true;
+  if (focusWinId === win.id) focusWinId = null;
+  updateTaskbar();
+}
+
+function closeWindow(win) {
+  if (win.screenOn) sendOrder(win, { action: "screen", state: "stop" }, null, "");
+  for (const key of Object.keys(win.timers)) clearTimeout(win.timers[key]);
+  win.el.remove();
+  if (win.taskEl) win.taskEl.remove();
+  openWindows.delete(win.id);
+  if (focusWinId === win.id) {
+    focusWinId = null;
+    const next = [...openWindows.values()].find((w) => !w.minimized);
+    if (next) focusWindow(next);
+  }
+  updateTaskbar();
+}
+
+function updateTaskbar() {
+  const count = openWindows.size;
+  taskbar.hidden = count === 0;
+  document.body.classList.toggle("has-windows", count > 0);
+  const focused = focusWinId ? openWindows.get(focusWinId) : null;
+  for (const win of openWindows.values()) {
+    if (!win.taskEl) continue;
+    const isActive = !!focused && focused.id === win.id && !win.minimized;
+    win.el.classList.toggle("active-win", isActive);
+    win.taskEl.classList.toggle("active", isActive);
+    win.taskEl.classList.toggle("minimized", !!win.minimized);
+    const client = winClient(win);
+    win.taskEl.classList.toggle("offline", !client || client.status === "offline");
+    win.taskName.textContent = (client && client.name) || win.id;
+  }
+}
+
+function clampWindows() {
+  for (const win of openWindows.values()) {
+    const barH = taskbar.hidden ? 0 : taskbar.offsetHeight;
+    const rect = win.el.getBoundingClientRect();
+    let left = rect.left;
+    let top = rect.top;
+    if (left > window.innerWidth - 120) left = Math.max(0, window.innerWidth - 120);
+    if (top > window.innerHeight - barH - 48) top = Math.max(0, window.innerHeight - barH - 48);
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    win.el.style.left = `${left}px`;
+    win.el.style.top = `${top}px`;
+  }
+}
+
+function updateWindowHeader(win) {
+  const client = winClient(win);
+  const r = win.refs;
+  if (!client) {
+    r.sub.textContent = `#${win.id} · retiré de la liste`;
+    r.reconnect.disabled = true;
+    r.update.disabled = true;
+    updateTaskbar();
+    return;
+  }
+  r.title.textContent = client.name || "Client sans nom";
+  const online = client.status !== "offline";
+  r.sub.textContent = `#${client.id} · ${agentLabel(client)} · ${online ? "En attente" : "Hors ligne"}`;
+  r.reconnect.disabled = !online;
+  r.update.disabled = !online;
+  updateTaskbar();
+}
+
+/* Appelé à chaque mise à jour de la liste des clients. */
+function updateOpenWindows() {
+  for (const win of openWindows.values()) {
+    updateWindowHeader(win);
+    if (win.pane === "systeme" && !win.minimized) updateMonitor(win);
+  }
+  if (!groupModal.hidden) {
+    const targets = clients.filter((c) => c.status !== "offline" && groupIds.includes(c.id));
+    groupSend.disabled = targets.length === 0;
+    groupReconnect.disabled = targets.length === 0;
+    if (targets.length === 0) groupSub.textContent = "Tous ces clients sont hors ligne.";
+  }
+}
+
+taskbarCloseAll.addEventListener("click", () => {
+  for (const win of [...openWindows.values()]) closeWindow(win);
+});
+
+/* ---- Liaisons d'une fenêtre ---- */
+
+function bindWindow(win) {
+  const r = win.refs;
+
+  for (const button of r.tabButtons) {
+    button.addEventListener("click", () => setWindowPane(win, button.dataset.pane));
+  }
+  for (const button of win.el.querySelectorAll("[data-collect]")) {
+    button.addEventListener("click", () => requestCollect(win, button.dataset.collect, r[button.dataset.fb]));
+  }
+
+  r["msg-send"].addEventListener("click", () => sendWindowMessage(win));
+  r["msg-text"].addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      sendWindowMessage(win);
+    }
+  });
+  r.reconnect.addEventListener("click", () => {
+    sendOrder(win, { action: "reconnect" }, null, "").then((data) => {
+      if (data) setModalFeedback(win, "Demande de reconnexion envoyée.", "ok");
+    });
+  });
+  r.update.addEventListener("click", () => {
+    const ok = window.confirm(
+      "Mettre à jour le client ?\n\nLa mise à jour est signée et vérifiée. La personne au poste devra accepter ; le client redémarre ensuite."
+    );
+    if (!ok) return;
+    sendOrder(win, { action: "update" }, null, "").then((data) => {
+      if (data) setModalFeedback(win, "Demande de mise à jour envoyée. La personne au poste doit accepter.", "ok");
+    });
+  });
+  r.close.addEventListener("click", () => closeWindow(win));
+  r.close2.addEventListener("click", () => closeWindow(win));
+  r.minimize.addEventListener("click", () => minimizeWindow(win));
+
+  r["files-open"].addEventListener("click", () => {
+    win.filesPath = r["files-path"].value.trim() || "C:\\";
+    r["files-path"].value = win.filesPath;
+    openFolder(win);
+  });
+  r["files-path"].addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      r["files-open"].click();
+    }
+  });
+  r["files-send"].addEventListener("click", () => sendFileToClient(win));
+
+  r["screen-start"].addEventListener("click", () => {
+    win.screenOn = true;
+    sendOrder(win, { action: "screen", state: "start" }, r.fbEcran, "Demande envoyée. La personne au poste doit accepter…");
+  });
+  r["screen-stop"].addEventListener("click", () => {
+    win.screenOn = false;
+    sendOrder(win, { action: "screen", state: "stop" }, r.fbEcran, "Arrêt demandé…");
+  });
+
+  r["shell-run"].addEventListener("click", () => runShell(win));
+  r["shell-cmd"].addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runShell(win);
+    }
+  });
+
+  r["note-save"].addEventListener("click", () => saveNote(win));
+
+  /* Un clic dans la fenêtre la met au premier plan. */
+  win.el.addEventListener("pointerdown", () => {
+    if (focusWinId !== win.id) focusWindow(win);
+  });
+
+  /* Déplacer la fenêtre par son en-tête. */
+  const head = win.el.querySelector(".win-head");
+  head.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    focusWindow(win);
+    if (win.el.classList.contains("max")) return;
+    const rect = win.el.getBoundingClientRect();
+    const dx = event.clientX - rect.left;
+    const dy = event.clientY - rect.top;
+    try {
+      head.setPointerCapture(event.pointerId);
+    } catch {
+      /* pointeur déjà relâché */
+    }
+    const move = (ev) => {
+      const barH = taskbar.hidden ? 0 : taskbar.offsetHeight;
+      const maxLeft = Math.max(0, window.innerWidth - 120);
+      const maxTop = Math.max(0, window.innerHeight - barH - 48);
+      const left = Math.max(0, Math.min(maxLeft, ev.clientX - dx));
+      const top = Math.max(0, Math.min(maxTop, ev.clientY - dy));
+      win.el.style.left = `${left}px`;
+      win.el.style.top = `${top}px`;
+    };
+    const up = () => {
+      head.removeEventListener("pointermove", move);
+      head.removeEventListener("pointerup", up);
+      head.removeEventListener("pointercancel", up);
+    };
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", up);
+    head.addEventListener("pointercancel", up);
+  });
+  /* Double-clic sur l'en-tête : agrandir / restaurer. */
+  head.addEventListener("dblclick", (event) => {
+    if (event.target.closest("button")) return;
+    win.el.classList.toggle("max");
+  });
+}
+
+/* ---- Ordres et rapports ---- */
+
+async function sendOrder(win, body, fb, pendingText) {
+  if (!openWindows.has(win.id)) return null;
   if (fb) setFb(fb, pendingText || "Demande envoyée…", "");
   try {
     const res = await fetch("/api/client/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, ...body }),
+      body: JSON.stringify({ ids: [win.id], ...body }),
     });
     let data = null;
     try {
@@ -738,7 +934,7 @@ async function sendOrder(body, fb, pendingText) {
       if (fb) setFb(fb, (data && data.error) || "Envoi impossible.", "err");
       return null;
     }
-    loadAudit();
+    loadAudit(win);
     return data;
   } catch {
     if (fb) setFb(fb, "Serveur injoignable.", "err");
@@ -746,22 +942,21 @@ async function sendOrder(body, fb, pendingText) {
   }
 }
 
-async function sendMessageToClient() {
-  const ids = activeIds.slice();
-  if (ids.length === 0) return;
-  const text = msgText.value.trim();
+async function sendWindowMessage(win) {
+  const r = win.refs;
+  const text = r["msg-text"].value.trim();
   if (!text) {
-    setMsgFeedback("Écris un message.", "err");
-    msgText.focus();
+    setMsgFeedback(win, "Écris un message.", "err");
+    r["msg-text"].focus();
     return;
   }
-  msgSend.disabled = true;
-  setMsgFeedback("Envoi…", "");
+  r["msg-send"].disabled = true;
+  setMsgFeedback(win, "Envoi…", "");
   try {
     const res = await fetch("/api/client/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, action: "message", text }),
+      body: JSON.stringify({ ids: [win.id], action: "message", text }),
     });
     let data = null;
     try {
@@ -770,81 +965,61 @@ async function sendMessageToClient() {
       /* réponse illisible */
     }
     if (!res.ok || !data || !data.ok) {
-      setMsgFeedback((data && data.error) || "Envoi impossible.", "err");
+      setMsgFeedback(win, (data && data.error) || "Envoi impossible.", "err");
       return;
     }
-    const sent = Array.isArray(data.sent) ? data.sent.length : ids.length;
-    const offline = Array.isArray(data.offline) ? data.offline.length : 0;
-    let feedback = sent > 1 ? `Message envoyé à ${sent} clients.` : "Message envoyé.";
-    if (offline > 0) {
-      feedback += ` ${offline} client${offline > 1 ? "s" : ""} hors ligne, non prévenu${offline > 1 ? "s" : ""}.`;
-    }
-    setMsgFeedback(feedback, sent > 0 ? "ok" : "err");
-    msgText.value = "";
-    loadAudit();
+    setMsgFeedback(win, "Message envoyé.", "ok");
+    r["msg-text"].value = "";
+    loadAudit(win);
   } catch {
-    setMsgFeedback("Serveur injoignable.", "err");
+    setMsgFeedback(win, "Serveur injoignable.", "err");
   } finally {
-    msgSend.disabled = false;
+    if (openWindows.has(win.id)) r["msg-send"].disabled = false;
   }
 }
 
-msgSend.addEventListener("click", sendMessageToClient);
-
-/* --------------------------- Onglets ------------------------------ */
-
-function setPane(name) {
-  if (!singleId && name !== "main") name = "main";
-  activePane = name;
-  for (const button of modalTabButtons) {
+function setWindowPane(win, name) {
+  win.pane = name;
+  for (const button of win.refs.tabButtons) {
     button.classList.toggle("active", button.dataset.pane === name);
   }
-  for (const pane of modalPanes) {
-    pane.classList.toggle("active", pane.id === "pane-" + name);
+  for (const pane of win.refs.panes) {
+    pane.classList.toggle("active", pane.dataset.pane === name);
   }
-  refreshPane(name);
+  refreshPane(win, name);
 }
 
-function refreshPane(name) {
-  if (!singleId) return;
+function refreshPane(win, name) {
   if (name === "systeme") {
-    loadInfo();
-    updateMonitor();
+    loadInfo(win);
+    updateMonitor(win);
   } else if (name === "processus") {
-    loadProcs();
-    requestCollect("procs", fbProcs);
+    loadProcs(win);
+    requestCollect(win, "procs", win.refs.fbProcs);
   } else if (name === "services") {
-    loadSvc();
-    requestCollect("svc", fbSvc);
+    loadSvc(win);
+    requestCollect(win, "svc", win.refs.fbSvc);
   } else if (name === "demarrage") {
-    loadStartup();
-    requestCollect("startup", fbStartup);
+    loadStartup(win);
+    requestCollect(win, "startup", win.refs.fbStartup);
   } else if (name === "reseau") {
-    loadNet();
-    requestCollect("net", fbNet);
+    loadNet(win);
+    requestCollect(win, "net", win.refs.fbNet);
   } else if (name === "fichiers") {
-    loadFiles();
-    openFolder();
-  }
-  else if (name === "terminal") loadShell();
-  else if (name === "notes") loadNote();
-  else if (name === "journal") loadAudit();
+    loadFiles(win);
+    openFolder(win);
+  } else if (name === "terminal") loadShell(win);
+  else if (name === "notes") loadNote(win);
+  else if (name === "journal") loadAudit(win);
 }
 
-for (const button of modalTabButtons) {
-  button.addEventListener("click", () => setPane(button.dataset.pane));
+function reportUrl(win, kind) {
+  return `/api/client/report?id=${encodeURIComponent(win.id)}&kind=${encodeURIComponent(kind)}`;
 }
 
-/* ------------------------ Rapports du client ---------------------- */
-
-function reportUrl(kind) {
-  return `/api/client/report?id=${encodeURIComponent(singleId)}&kind=${encodeURIComponent(kind)}`;
-}
-
-async function fetchReport(kind) {
-  if (!singleId) return null;
+async function fetchReport(win, kind) {
   try {
-    const res = await fetch(reportUrl(kind), { cache: "no-store" });
+    const res = await fetch(reportUrl(win, kind), { cache: "no-store" });
     if (!res.ok) return null;
     return await res.text();
   } catch {
@@ -852,23 +1027,16 @@ async function fetchReport(kind) {
   }
 }
 
-function requestCollect(kind, fb, extra) {
-  if (!singleId) return;
-  sendOrder({ action: "collect", kind, ...(extra || {}) }, fb, "Demande envoyée. Réponse dans quelques secondes…").then(
+function requestCollect(win, kind, fb, extra) {
+  sendOrder(win, { action: "collect", kind, ...(extra || {}) }, fb, "Demande envoyée. Réponse dans quelques secondes…").then(
     (data) => {
       if (!data) return;
-      clearTimeout(collectTimers[kind]);
-      collectTimers[kind] = setTimeout(() => {
-        if (singleId) setFb(fb, "Pas de réponse du client (hors ligne ?).", "err");
+      clearTimeout(win.timers[kind]);
+      win.timers[kind] = setTimeout(() => {
+        if (openWindows.has(win.id)) setFb(fb, "Pas de réponse du client (hors ligne ?).", "err");
       }, 12000);
     }
   );
-}
-
-for (const button of document.querySelectorAll("#client-modal [data-collect]")) {
-  button.addEventListener("click", () => {
-    requestCollect(button.dataset.collect, document.getElementById(button.dataset.fb));
-  });
 }
 
 function fillRows(tbody, rows, colCount, emptyText) {
@@ -912,8 +1080,9 @@ function recordMonitorSamples() {
   }
 }
 
-async function loadInfo() {
-  const text = await fetchReport("info");
+async function loadInfo(win) {
+  const text = await fetchReport(win, "info");
+  if (!openWindows.has(win.id)) return;
   const rows = [];
   if (text) {
     for (const line of text.split("\n")) {
@@ -926,7 +1095,8 @@ async function loadInfo() {
       rows.push([INFO_LABELS[key] || key, show]);
     }
   }
-  infoBody.replaceChildren();
+  const body = win.refs["info-body"];
+  body.replaceChildren();
   if (!rows.length) {
     const tr = document.createElement("tr");
     tr.className = "empty";
@@ -934,38 +1104,40 @@ async function loadInfo() {
     td.colSpan = 2;
     td.textContent = "Aucune information reçue pour l’instant.";
     tr.append(td);
-    infoBody.append(tr);
+    body.append(tr);
     return;
   }
   for (const [label, value] of rows) {
     const tr = document.createElement("tr");
     tr.append(el("td", label), el("td", value));
-    infoBody.append(tr);
+    body.append(tr);
   }
 }
 
-function updateMonitor() {
-  const client = modalClient();
+function updateMonitor(win) {
+  const client = winClient(win);
   if (!client) return;
+  const r = win.refs;
   const cpu = typeof client.cpuPercent === "number" ? client.cpuPercent : null;
   const memPct =
     typeof client.memUsedMb === "number" && client.memTotalMb > 0
       ? Math.round((client.memUsedMb / client.memTotalMb) * 100)
       : null;
-  meterCpu.style.width = `${cpu == null ? 0 : Math.max(0, Math.min(100, cpu))}%`;
-  meterCpuVal.textContent = cpu == null ? "—" : `${cpu} %`;
-  meterMem.style.width = `${memPct == null ? 0 : memPct}%`;
-  meterMemVal.textContent =
+  r["meter-cpu"].style.width = `${cpu == null ? 0 : Math.max(0, Math.min(100, cpu))}%`;
+  r["meter-cpu-val"].textContent = cpu == null ? "—" : `${cpu} %`;
+  r["meter-mem"].style.width = `${memPct == null ? 0 : memPct}%`;
+  r["meter-mem-val"].textContent =
     memPct == null ? "—" : `${client.memUsedMb} / ${client.memTotalMb} Mo (${memPct} %)`;
-  drawMonitor();
+  drawMonitor(win);
 }
 
-function drawMonitor() {
-  if (!monitorCanvas || !monitorCanvas.getContext) return;
-  const ctx = monitorCanvas.getContext("2d");
+function drawMonitor(win) {
+  const canvas = win.refs["monitor-canvas"];
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const w = monitorCanvas.width;
-  const h = monitorCanvas.height;
+  const w = canvas.width;
+  const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   ctx.strokeStyle = "rgba(255,255,255,0.07)";
   ctx.lineWidth = 1;
@@ -976,7 +1148,7 @@ function drawMonitor() {
     ctx.lineTo(w, y);
     ctx.stroke();
   }
-  const history = monitorHistory.get(singleId) || [];
+  const history = monitorHistory.get(win.id) || [];
   if (history.length < 2) return;
   const plot = (key, color) => {
     ctx.strokeStyle = color;
@@ -996,8 +1168,9 @@ function drawMonitor() {
 
 /* ---- Listes en lecture seule ---- */
 
-async function loadProcs() {
-  const text = await fetchReport("procs");
+async function loadProcs(win) {
+  const text = await fetchReport(win, "procs");
+  if (!openWindows.has(win.id)) return;
   const rows = [];
   if (text) {
     for (const line of text.split("\n")) {
@@ -1007,11 +1180,12 @@ async function loadProcs() {
     }
   }
   rows.sort((a, b) => a[1].localeCompare(b[1]) || Number(a[0]) - Number(b[0]));
-  fillRows(tbProcs, rows, 2, "Aucune donnée reçue pour l’instant.");
+  fillRows(win.refs.tbProcs, rows, 2, "Aucune donnée reçue pour l’instant.");
 }
 
-async function loadSvc() {
-  const text = await fetchReport("svc");
+async function loadSvc(win) {
+  const text = await fetchReport(win, "svc");
+  if (!openWindows.has(win.id)) return;
   const rows = [];
   if (text) {
     for (const line of text.split("\n")) {
@@ -1024,11 +1198,12 @@ async function loadSvc() {
     }
   }
   rows.sort((a, b) => a[1].textContent.localeCompare(b[1].textContent));
-  fillRows(tbSvc, rows, 2, "Aucune donnée reçue pour l’instant.");
+  fillRows(win.refs.tbSvc, rows, 2, "Aucune donnée reçue pour l’instant.");
 }
 
-async function loadStartup() {
-  const text = await fetchReport("startup");
+async function loadStartup(win) {
+  const text = await fetchReport(win, "startup");
+  if (!openWindows.has(win.id)) return;
   const rows = [];
   if (text) {
     for (const line of text.split("\n")) {
@@ -1037,11 +1212,12 @@ async function loadStartup() {
       rows.push([p[0], p[1], p[2]]);
     }
   }
-  fillRows(tbStartup, rows, 3, "Aucun programme trouvé ou aucune donnée reçue.");
+  fillRows(win.refs.tbStartup, rows, 3, "Aucun programme trouvé ou aucune donnée reçue.");
 }
 
-async function loadNet() {
-  const text = await fetchReport("net");
+async function loadNet(win) {
+  const text = await fetchReport(win, "net");
+  if (!openWindows.has(win.id)) return;
   const rows = [];
   if (text) {
     for (const line of text.split("\n")) {
@@ -1050,7 +1226,7 @@ async function loadNet() {
       rows.push([p[0], p[1], p[2], p[3], p[4], p[5]]);
     }
   }
-  fillRows(tbNet, rows, 6, "Aucune connexion ou aucune donnée reçue.");
+  fillRows(win.refs.tbNet, rows, 6, "Aucune connexion ou aucune donnée reçue.");
 }
 
 /* ---- Fichiers (lecture et écriture avec accord au poste) ---- */
@@ -1075,41 +1251,45 @@ function parentPath(dir) {
   return clean.slice(0, i);
 }
 
-function openFolder() {
-  requestCollect("files", fbFiles, { path: filesPath });
+function openFolder(win) {
+  requestCollect(win, "files", win.refs.fbFiles, { path: win.filesPath });
 }
 
-async function loadFiles() {
-  const text = await fetchReport("files");
-  currentFiles = [];
+async function loadFiles(win) {
+  const text = await fetchReport(win, "files");
+  if (!openWindows.has(win.id)) return;
+  win.currentFiles = [];
   if (text) {
     for (const line of text.split("\n")) {
       const p = line.split("\t");
-      if (p[0] === "D" && p[1]) currentFiles.push({ type: "d", name: p[1] });
+      if (p[0] === "D" && p[1]) win.currentFiles.push({ type: "d", name: p[1] });
       else if (p[0] === "F" && p[1]) {
-        currentFiles.push({ type: "f", name: p[1], size: Number(p[2]) || 0, date: p[3] || "" });
-      } else if (p[0] === "E") currentFiles.push({ type: "e", text: p.slice(1).join("\t") || "Dossier illisible." });
+        win.currentFiles.push({ type: "f", name: p[1], size: Number(p[2]) || 0, date: p[3] || "" });
+      } else if (p[0] === "E") {
+        win.currentFiles.push({ type: "e", text: p.slice(1).join("\t") || "Dossier illisible." });
+      }
     }
   }
-  renderFiles();
+  renderFiles(win);
 }
 
-function renderFiles() {
+function renderFiles(win) {
+  const r = win.refs;
   const rows = [];
-  const root = /^[A-Za-z]:\\?$/.test(filesPath);
-  if (!root && filesPath) {
+  const root = /^[A-Za-z]:\\?$/.test(win.filesPath);
+  if (!root && win.filesPath) {
     const up = document.createElement("button");
     up.type = "button";
     up.className = "link-btn";
     up.textContent = ".. (dossier parent)";
     up.addEventListener("click", () => {
-      filesPath = parentPath(filesPath);
-      filesPathInput.value = filesPath;
-      openFolder();
+      win.filesPath = parentPath(win.filesPath);
+      r["files-path"].value = win.filesPath;
+      openFolder(win);
     });
     rows.push([up, "", "", ""]);
   }
-  for (const entry of currentFiles) {
+  for (const entry of win.currentFiles) {
     if (entry.type === "e") {
       rows.push([entry.text, "", "", ""]);
       continue;
@@ -1120,9 +1300,9 @@ function renderFiles() {
       link.className = "link-btn";
       link.textContent = entry.name;
       link.addEventListener("click", () => {
-        filesPath = joinPath(filesPath, entry.name);
-        filesPathInput.value = filesPath;
-        openFolder();
+        win.filesPath = joinPath(win.filesPath, entry.name);
+        r["files-path"].value = win.filesPath;
+        openFolder(win);
       });
       rows.push([link, "Dossier", "", ""]);
     } else {
@@ -1132,58 +1312,47 @@ function renderFiles() {
       dl.textContent = "Télécharger";
       dl.addEventListener("click", () => {
         sendOrder(
-          { action: "fileget", path: joinPath(filesPath, entry.name) },
-          fbFiles,
+          win,
+          { action: "fileget", path: joinPath(win.filesPath, entry.name) },
+          r.fbFiles,
           "Téléchargement demandé. La personne au poste doit accepter…"
         );
       });
       rows.push([entry.name, formatSize(entry.size), entry.date || "—", dl]);
     }
   }
-  fillRows(tbFiles, rows, 4, "Dossier vide ou aucune donnée reçue.");
-  renderReceived();
+  fillRows(r.tbFiles, rows, 4, "Dossier vide ou aucune donnée reçue.");
+  renderReceived(win);
 }
 
-function renderReceived() {
-  filesReceived.replaceChildren();
-  filesReceived.hidden = !lastFile;
-  if (!lastFile) return;
+function renderReceived(win) {
+  const box = win.refs["files-received"];
+  box.replaceChildren();
+  box.hidden = !win.lastFile;
+  if (!win.lastFile) return;
   const link = document.createElement("a");
-  link.href = `${reportUrl("file")}&t=${Date.now()}`;
-  link.download = lastFile.name;
-  link.textContent = lastFile.name;
-  filesReceived.append("Fichier reçu : ", link, ` (${formatSize(lastFile.size)})`);
+  link.href = `${reportUrl(win, "file")}&t=${Date.now()}`;
+  link.download = win.lastFile.name;
+  link.textContent = win.lastFile.name;
+  box.append("Fichier reçu : ", link, ` (${formatSize(win.lastFile.size)})`);
 }
 
-filesOpen.addEventListener("click", () => {
-  if (!singleId) return;
-  filesPath = filesPathInput.value.trim() || "C:\\";
-  filesPathInput.value = filesPath;
-  openFolder();
-});
-
-filesPathInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    filesOpen.click();
-  }
-});
-
-filesSend.addEventListener("click", async () => {
-  if (!singleId) return;
-  const file = filesUpload.files && filesUpload.files[0];
+async function sendFileToClient(win) {
+  const r = win.refs;
+  const input = r["files-upload"];
+  const file = input.files && input.files[0];
   if (!file) {
-    setFb(fbFiles, "Choisis un fichier à envoyer.", "err");
+    setFb(r.fbFiles, "Choisis un fichier à envoyer.", "err");
     return;
   }
   if (file.size > 3 * 1024 * 1024) {
-    setFb(fbFiles, "Fichier trop grand (max 3 Mo).", "err");
+    setFb(r.fbFiles, "Fichier trop grand (max 3 Mo).", "err");
     return;
   }
-  setFb(fbFiles, "Envoi du fichier au serveur…", "");
+  setFb(r.fbFiles, "Envoi du fichier au serveur…", "");
   try {
     const res = await fetch(
-      `/api/client/fileput?id=${encodeURIComponent(singleId)}&dir=${encodeURIComponent(filesPath)}&name=${encodeURIComponent(file.name)}`,
+      `/api/client/fileput?id=${encodeURIComponent(win.id)}&dir=${encodeURIComponent(win.filesPath)}&name=${encodeURIComponent(file.name)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
@@ -1191,111 +1360,96 @@ filesSend.addEventListener("click", async () => {
       }
     );
     const data = await res.json().catch(() => null);
+    if (!openWindows.has(win.id)) return;
     if (!res.ok || !data || !data.ok) {
-      setFb(fbFiles, (data && data.error) || "Envoi impossible.", "err");
+      setFb(r.fbFiles, (data && data.error) || "Envoi impossible.", "err");
       return;
     }
-    filesUpload.value = "";
-    setFb(fbFiles, `Fichier proposé : ${data.path}. La personne au poste doit accepter.`, "ok");
-    loadAudit();
+    input.value = "";
+    setFb(r.fbFiles, `Fichier proposé : ${data.path}. La personne au poste doit accepter.`, "ok");
+    loadAudit(win);
   } catch {
-    setFb(fbFiles, "Serveur injoignable.", "err");
+    if (openWindows.has(win.id)) setFb(r.fbFiles, "Serveur injoignable.", "err");
   }
-});
+}
 
 /* ---- Écran (image seule, avec accord au poste) ---- */
 
-function updateScreenImage() {
-  if (!singleId) return;
-  screenImg.src = `${reportUrl("screen")}&t=${Date.now()}`;
-  screenImg.hidden = false;
-  setFb(fbEcran, "Image reçue. Mise à jour automatique (1 image par seconde).", "ok");
+function updateScreenImage(win) {
+  const img = win.refs["screen-img"];
+  img.src = `${reportUrl(win, "screen")}&t=${Date.now()}`;
+  img.hidden = false;
+  setFb(win.refs.fbEcran, "Image reçue. Mise à jour automatique (1 image par seconde).", "ok");
 }
-
-screenStart.addEventListener("click", () => {
-  if (!singleId) return;
-  screenOn = true;
-  sendOrder({ action: "screen", state: "start" }, fbEcran, "Demande envoyée. La personne au poste doit accepter…");
-});
-
-screenStop.addEventListener("click", () => {
-  if (!singleId) return;
-  screenOn = false;
-  sendOrder({ action: "screen", state: "stop" }, fbEcran, "Arrêt demandé…");
-});
 
 /* ---- Terminal (commandes avec accord au poste) ---- */
 
-async function loadShell() {
-  const text = await fetchReport("shell");
-  shellOut.textContent = text || "";
+async function loadShell(win) {
+  const text = await fetchReport(win, "shell");
+  if (!openWindows.has(win.id)) return;
+  win.refs["shell-out"].textContent = text || "";
 }
 
-function runShell() {
-  if (!singleId) return;
-  const cmd = shellCmd.value.trim();
+function runShell(win) {
+  const r = win.refs;
+  const cmd = r["shell-cmd"].value.trim();
   if (!cmd) {
-    setFb(fbShell, "Écris une commande.", "err");
-    shellCmd.focus();
+    setFb(r.fbShell, "Écris une commande.", "err");
+    r["shell-cmd"].focus();
     return;
   }
-  sendOrder({ action: "shell", text: cmd }, fbShell, "Commande envoyée. La personne au poste doit accepter…");
+  sendOrder(win, { action: "shell", text: cmd }, r.fbShell, "Commande envoyée. La personne au poste doit accepter…");
 }
-
-shellRun.addEventListener("click", runShell);
-shellCmd.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    runShell();
-  }
-});
 
 /* ---- Notes internes ---- */
 
-async function loadNote() {
-  if (!singleId) return;
+async function loadNote(win) {
   try {
-    const res = await fetch(`/api/client/note?id=${encodeURIComponent(singleId)}`, { cache: "no-store" });
+    const res = await fetch(`/api/client/note?id=${encodeURIComponent(win.id)}`, { cache: "no-store" });
     const data = await res.json();
-    if (singleId && data && typeof data.note === "string") noteText.value = data.note;
+    if (openWindows.has(win.id) && data && typeof data.note === "string") {
+      win.refs["note-text"].value = data.note;
+    }
   } catch {
     /* note indisponible */
   }
 }
 
-noteSave.addEventListener("click", async () => {
-  if (!singleId) return;
-  setFb(noteFeedback, "Enregistrement…", "");
+async function saveNote(win) {
+  const r = win.refs;
+  setFb(r.noteFeedback, "Enregistrement…", "");
   try {
     const res = await fetch("/api/client/note", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: singleId, text: noteText.value }),
+      body: JSON.stringify({ id: win.id, text: r["note-text"].value }),
     });
     const data = await res.json().catch(() => null);
+    if (!openWindows.has(win.id)) return;
     if (!res.ok || !data || !data.ok) {
-      setFb(noteFeedback, (data && data.error) || "Enregistrement impossible.", "err");
+      setFb(r.noteFeedback, (data && data.error) || "Enregistrement impossible.", "err");
       return;
     }
-    setFb(noteFeedback, "Note enregistrée.", "ok");
+    setFb(r.noteFeedback, "Note enregistrée.", "ok");
   } catch {
-    setFb(noteFeedback, "Serveur injoignable.", "err");
+    if (openWindows.has(win.id)) setFb(r.noteFeedback, "Serveur injoignable.", "err");
   }
-});
+}
 
 /* ---- Journal des actions du client ---- */
 
-async function loadAudit() {
-  if (!singleId) return;
+async function loadAudit(win) {
+  const list = win.refs["audit-list"];
   try {
-    const res = await fetch(`/api/client/audit?id=${encodeURIComponent(singleId)}`, { cache: "no-store" });
+    const res = await fetch(`/api/client/audit?id=${encodeURIComponent(win.id)}`, { cache: "no-store" });
     const data = await res.json();
+    if (!openWindows.has(win.id)) return;
     const entries = data && Array.isArray(data.entries) ? data.entries : [];
-    auditList.replaceChildren();
+    list.replaceChildren();
     if (!entries.length) {
       const li = document.createElement("li");
       li.textContent = "Aucune action pour ce client.";
-      auditList.append(li);
+      list.append(li);
       return;
     }
     for (const entry of entries) {
@@ -1316,103 +1470,178 @@ async function loadAudit() {
       if (entry.detail) box.append(el("span", ` — ${entry.detail}`, "detail"));
       if (entry.result) box.append(el("span", entry.result, "res"));
       li.append(time, box);
-      auditList.append(li);
+      list.append(li);
     }
   } catch {
-    auditList.replaceChildren();
+    if (!openWindows.has(win.id)) return;
+    list.replaceChildren();
     const li = document.createElement("li");
     li.textContent = "Journal indisponible.";
-    auditList.append(li);
+    list.append(li);
   }
 }
 
 /* ---- Réactions aux messages du serveur ---- */
 
 function onReport(msg) {
-  if (!singleId || msg.id !== singleId || activeIds.length !== 1) return;
-  clearTimeout(collectTimers[msg.kind]);
+  const win = openWindows.get(msg.id);
+  if (!win) return;
+  clearTimeout(win.timers[msg.kind]);
   if (msg.kind === "file") {
-    lastFile = { name: msg.name || "fichier", size: msg.size || 0 };
-    if (activePane === "fichiers") renderReceived();
-    setFb(fbFiles, `Fichier reçu : ${lastFile.name} (${formatSize(lastFile.size)}).`, "ok");
+    win.lastFile = { name: msg.name || "fichier", size: msg.size || 0 };
+    renderReceived(win);
+    setFb(win.refs.fbFiles, `Fichier reçu : ${win.lastFile.name} (${formatSize(win.lastFile.size)}).`, "ok");
+    if (win.pane !== "fichiers") {
+      setModalFeedback(win, `Fichier reçu : ${win.lastFile.name}.`, "ok");
+    }
   } else if (msg.kind === "notice") {
-    handleNotice();
+    handleNotice(win);
   } else if (msg.kind === "screen") {
-    if (activePane === "ecran" && screenOn) updateScreenImage();
+    if (win.screenOn) updateScreenImage(win);
   } else if (msg.kind === "shell") {
-    if (activePane === "terminal") {
-      loadShell();
-      setFb(fbShell, "Commande terminée.", "ok");
+    if (win.pane === "terminal") {
+      loadShell(win);
+      setFb(win.refs.fbShell, "Commande terminée.", "ok");
     }
   } else if (msg.kind === "info") {
-    if (activePane === "systeme") loadInfo();
+    if (win.pane === "systeme") loadInfo(win);
   } else if (msg.kind === "procs") {
-    if (activePane === "processus") {
-      loadProcs();
-      setFb(fbProcs, "", "");
+    if (win.pane === "processus") {
+      loadProcs(win);
+      setFb(win.refs.fbProcs, "", "");
     }
   } else if (msg.kind === "svc") {
-    if (activePane === "services") {
-      loadSvc();
-      setFb(fbSvc, "", "");
+    if (win.pane === "services") {
+      loadSvc(win);
+      setFb(win.refs.fbSvc, "", "");
     }
   } else if (msg.kind === "startup") {
-    if (activePane === "demarrage") {
-      loadStartup();
-      setFb(fbStartup, "", "");
+    if (win.pane === "demarrage") {
+      loadStartup(win);
+      setFb(win.refs.fbStartup, "", "");
     }
   } else if (msg.kind === "net") {
-    if (activePane === "reseau") {
-      loadNet();
-      setFb(fbNet, "", "");
+    if (win.pane === "reseau") {
+      loadNet(win);
+      setFb(win.refs.fbNet, "", "");
     }
   } else if (msg.kind === "files") {
-    if (activePane === "fichiers") {
-      loadFiles();
-      setFb(fbFiles, "", "");
+    if (win.pane === "fichiers") {
+      loadFiles(win);
+      setFb(win.refs.fbFiles, "", "");
     }
   }
-  if (msg.kind !== "screen" && msg.kind !== "notice") loadAudit();
+  if (msg.kind !== "screen" && msg.kind !== "notice") loadAudit(win);
 }
 
-async function handleNotice() {
-  const text = await fetchReport("notice");
-  if (!text) return;
+async function handleNotice(win) {
+  const text = await fetchReport(win, "notice");
+  if (!text || !openWindows.has(win.id)) return;
+  const r = win.refs;
   const bad = /refus|arrêt|impossible|invalide|incomplète|illisible|trop grand/i.test(text);
-  setModalFeedback(text, bad ? "err" : "ok");
-  loadAudit();
+  setModalFeedback(win, text, bad ? "err" : "ok");
+  loadAudit(win);
   if (/écran/i.test(text) && /refus|arrêt/i.test(text)) {
-    screenOn = false;
-    setFb(fbEcran, text, "err");
-    screenImg.hidden = true;
+    win.screenOn = false;
+    setFb(r.fbEcran, text, "err");
+    r["screen-img"].hidden = true;
   }
   if (/commande/i.test(text)) {
-    if (bad) setFb(fbShell, text, "err");
-    if (activePane === "terminal") loadShell();
+    if (bad) setFb(r.fbShell, text, "err");
+    if (win.pane === "terminal") loadShell(win);
   }
-  if (/fichier|lecture|écriture/i.test(text) && bad) setFb(fbFiles, text, "err");
+  if (/fichier|lecture|écriture/i.test(text) && bad) setFb(r.fbFiles, text, "err");
 }
 
-/* ---- Boutons d'en-tête ---- */
+/* ---- Fenêtre pour plusieurs clients cochés ---- */
 
-clientReconnect.addEventListener("click", () => {
-  sendOrder({ action: "reconnect" }, null, "").then((data) => {
-    if (data) setModalFeedback("Demande de reconnexion envoyée.", "ok");
-  });
-});
+function hideGroupModal() {
+  groupModal.hidden = true;
+  document.body.classList.remove("modal-open");
+  groupIds = [];
+}
 
-clientUpdate.addEventListener("click", () => {
-  if (!singleId) return;
-  const ok = window.confirm(
-    "Mettre à jour le client ?\n\nLa mise à jour est signée et vérifiée. La personne au poste devra accepter ; le client redémarre ensuite."
-  );
-  if (!ok) return;
-  sendOrder({ action: "update" }, null, "").then((data) => {
-    if (data) {
-      setModalFeedback("Demande de mise à jour envoyée. La personne au poste doit accepter.", "ok");
+function openGroupModal() {
+  const targets = clients.filter((c) => c.status !== "offline" && selectedIds.has(c.id));
+  if (targets.length === 0) return;
+  if (targets.length === 1) {
+    openClientWindow(targets[0].id);
+    return;
+  }
+  groupIds = targets.map((c) => c.id);
+  groupTitle.textContent = `${targets.length} clients sélectionnés`;
+  groupSub.textContent = targets.map((c) => c.name || "Client sans nom").join(" · ");
+  groupText.value = "";
+  groupSend.disabled = false;
+  groupReconnect.disabled = false;
+  groupFeedback.textContent = "";
+  groupFeedback.className = "modal-feedback";
+  groupModal.hidden = false;
+  document.body.classList.add("modal-open");
+  groupText.focus();
+}
+
+async function postGroup(body, onOk) {
+  try {
+    const res = await fetch("/api/client/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: groupIds, ...body }),
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* réponse illisible */
     }
+    if (!res.ok || !data || !data.ok) {
+      groupFeedback.textContent = (data && data.error) || "Envoi impossible.";
+      groupFeedback.className = "modal-feedback err";
+      return;
+    }
+    const sent = Array.isArray(data.sent) ? data.sent.length : groupIds.length;
+    const offline = Array.isArray(data.offline) ? data.offline.length : 0;
+    onOk(sent, offline);
+  } catch {
+    groupFeedback.textContent = "Serveur injoignable.";
+    groupFeedback.className = "modal-feedback err";
+  }
+}
+
+groupSend.addEventListener("click", async () => {
+  const text = groupText.value.trim();
+  if (!text) {
+    groupFeedback.textContent = "Écris un message.";
+    groupFeedback.className = "modal-feedback err";
+    groupText.focus();
+    return;
+  }
+  groupSend.disabled = true;
+  await postGroup({ action: "message", text }, (sent, offline) => {
+    let feedback = sent > 1 ? `Message envoyé à ${sent} clients.` : "Message envoyé.";
+    if (offline > 0) {
+      feedback += ` ${offline} client${offline > 1 ? "s" : ""} hors ligne, non prévenu${offline > 1 ? "s" : ""}.`;
+    }
+    groupFeedback.textContent = feedback;
+    groupFeedback.className = "modal-feedback" + (sent > 0 ? " ok" : " err");
+    if (sent > 0) groupText.value = "";
   });
+  groupSend.disabled = false;
 });
+
+groupReconnect.addEventListener("click", async () => {
+  groupReconnect.disabled = true;
+  await postGroup({ action: "reconnect" }, (sent, offline) => {
+    let feedback = sent > 1 ? `Reconnexion demandée à ${sent} clients.` : "Reconnexion demandée.";
+    if (offline > 0) feedback += ` ${offline} hors ligne.`;
+    groupFeedback.textContent = feedback;
+    groupFeedback.className = "modal-feedback ok";
+  });
+  groupReconnect.disabled = false;
+});
+
+groupX.addEventListener("click", hideGroupModal);
+groupClose.addEventListener("click", hideGroupModal);
 
 /* ------------------------------------------------------------------ */
 /* Sélection multiple et double-clic dans la liste des clients         */
@@ -1428,11 +1657,11 @@ tbody.addEventListener("change", (event) => {
   updateSelectBar();
 });
 
-// Double-clic sur une ligne : ouvre la fenêtre de ce client.
+// Double-clic sur une ligne : ouvre la fenêtre flottante de ce client.
 tbody.addEventListener("dblclick", (event) => {
   if (event.target.closest(".check")) return;
   const row = event.target.closest("tr[data-id]");
-  if (row) openClientModal(row.dataset.id);
+  if (row) openClientWindow(row.dataset.id);
 });
 
 checkAll.addEventListener("change", () => {

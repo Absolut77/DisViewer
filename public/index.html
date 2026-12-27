@@ -199,25 +199,28 @@
       <button type="button" role="menuitem" id="client-menu-open">Ouvrir le client</button>
     </div>
 
-    <!-- Fenetre d'un client -->
-    <div class="modal-overlay" id="client-modal" hidden>
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="client-modal-title">
-        <header class="modal-head">
+    <!-- Fenêtres client flottantes -->
+    <div id="win-layer"></div>
+
+    <template id="client-window-template">
+<section class="modal client-window" role="dialog" aria-label="Fenêtre client">
+        <header class="modal-head win-head">
           <div class="modal-title">
-            <h2 id="client-modal-title">Client</h2>
-            <p class="modal-sub" id="client-modal-sub"></p>
+            <h2 data-role="title">Client</h2>
+            <p class="modal-sub" data-role="sub"></p>
           </div>
           <div class="modal-head-actions">
-            <button type="button" class="ghost-btn" id="client-reconnect">Reconnecter</button>
-            <button type="button" class="ghost-btn" id="client-update">Mettre à jour</button>
-            <button type="button" class="modal-x" id="client-modal-x" aria-label="Fermer">
+            <button type="button" class="ghost-btn" data-role="reconnect">Reconnecter</button>
+            <button type="button" class="ghost-btn" data-role="update">Mettre à jour</button>
+            <button type="button" class="ghost-btn win-min" data-role="minimize" aria-label="Réduire" title="Réduire">—</button>
+            <button type="button" class="modal-x" data-role="close" aria-label="Fermer">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />
               </svg>
             </button>
           </div>
         </header>
-        <nav class="modal-tabs" id="modal-tabs" aria-label="Actions du client">
+        <nav class="modal-tabs" data-role="tabs" aria-label="Actions du client">
           <button type="button" data-pane="main" class="active">Message</button>
           <button type="button" data-pane="systeme">Système</button>
           <button type="button" data-pane="processus">Processus</button>
@@ -231,109 +234,109 @@
           <button type="button" data-pane="journal">Journal</button>
         </nav>
         <div class="modal-body">
-          <section class="pane active" id="pane-main">
+          <section class="pane active" data-pane="main">
             <div class="modal-section">
               <h3>Main</h3>
               <p class="modal-hint">
                 Envoie un message : il s’affiche dans une boîte de dialogue sur chaque poste client.
               </p>
-              <label class="modal-field" for="msg-text">Message</label>
+              <label class="modal-field">Message</label>
               <textarea
-                id="msg-text"
+                data-role="msg-text"
                 rows="4"
                 maxlength="500"
                 placeholder="Écris ton message…"
               ></textarea>
               <div class="modal-actions">
-                <button type="button" id="msg-send" class="primary-btn">Envoyer</button>
-                <span class="modal-feedback" id="msg-feedback"></span>
+                <button type="button" data-role="msg-send" class="primary-btn">Envoyer</button>
+                <span class="modal-feedback" data-role="msg-feedback"></span>
               </div>
             </div>
           </section>
 
-          <section class="pane" id="pane-systeme">
+          <section class="pane" data-pane="systeme">
             <div class="monitor">
               <div class="meter">
                 <span class="meter-label">Processeur</span>
-                <div class="meter-bar"><i id="meter-cpu"></i></div>
-                <span class="meter-val" id="meter-cpu-val">—</span>
+                <div class="meter-bar"><i data-role="meter-cpu"></i></div>
+                <span class="meter-val" data-role="meter-cpu-val">—</span>
               </div>
               <div class="meter">
                 <span class="meter-label">Mémoire</span>
-                <div class="meter-bar"><i id="meter-mem" class="mem"></i></div>
-                <span class="meter-val" id="meter-mem-val">—</span>
+                <div class="meter-bar"><i data-role="meter-mem" class="mem"></i></div>
+                <span class="meter-val" data-role="meter-mem-val">—</span>
               </div>
-              <canvas id="monitor-canvas" width="620" height="64"></canvas>
+              <canvas data-role="monitor-canvas" width="620" height="64"></canvas>
               <p class="modal-hint">
                 Relevé envoyé par le client toutes les 2 secondes. Bleu : processeur. Vert : mémoire (60 derniers
                 points).
               </p>
             </div>
             <table class="kv-table">
-              <tbody id="info-body"></tbody>
+              <tbody data-role="info-body"></tbody>
             </table>
           </section>
 
-          <section class="pane" id="pane-processus">
+          <section class="pane" data-pane="processus">
             <div class="pane-bar">
               <span class="modal-hint inline">Lecture seule. Liste des processus en cours.</span>
-              <button type="button" class="ghost-btn" data-collect="procs" data-fb="fb-procs">Actualiser</button>
+              <button type="button" class="ghost-btn" data-collect="procs" data-fb="fbProcs">Actualiser</button>
             </div>
-            <p class="modal-feedback" id="fb-procs"></p>
+            <p class="modal-feedback" data-role="fbProcs"></p>
             <div class="table-scroll">
               <table class="list-table">
                 <thead>
                   <tr><th>PID</th><th>Processus</th></tr>
                 </thead>
-                <tbody id="tb-procs"></tbody>
+                <tbody data-role="tbProcs"></tbody>
               </table>
             </div>
           </section>
 
-          <section class="pane" id="pane-services">
+          <section class="pane" data-pane="services">
             <div class="pane-bar">
               <span class="modal-hint inline">Lecture seule. Services Windows et leur état.</span>
-              <button type="button" class="ghost-btn" data-collect="svc" data-fb="fb-svc">Actualiser</button>
+              <button type="button" class="ghost-btn" data-collect="svc" data-fb="fbSvc">Actualiser</button>
             </div>
-            <p class="modal-feedback" id="fb-svc"></p>
+            <p class="modal-feedback" data-role="fbSvc"></p>
             <div class="table-scroll">
               <table class="list-table">
                 <thead>
                   <tr><th>Service</th><th>État</th></tr>
                 </thead>
-                <tbody id="tb-svc"></tbody>
+                <tbody data-role="tbSvc"></tbody>
               </table>
             </div>
           </section>
 
-          <section class="pane" id="pane-demarrage">
+          <section class="pane" data-pane="demarrage">
             <div class="pane-bar">
               <span class="modal-hint inline">
                 Lecture seule. Clés Run du registre et dossiers Démarrage.
               </span>
-              <button type="button" class="ghost-btn" data-collect="startup" data-fb="fb-startup">
+              <button type="button" class="ghost-btn" data-collect="startup" data-fb="fbStartup">
                 Actualiser
               </button>
             </div>
-            <p class="modal-feedback" id="fb-startup"></p>
+            <p class="modal-feedback" data-role="fbStartup"></p>
             <div class="table-scroll">
               <table class="list-table">
                 <thead>
                   <tr><th>Portée</th><th>Nom</th><th>Commande</th></tr>
                 </thead>
-                <tbody id="tb-startup"></tbody>
+                <tbody data-role="tbStartup"></tbody>
               </table>
             </div>
           </section>
 
-          <section class="pane" id="pane-reseau">
+          <section class="pane" data-pane="reseau">
             <div class="pane-bar">
               <span class="modal-hint inline">
                 Lecture seule. Connexions TCP et UDP (IPv4) et processus propriétaire.
               </span>
-              <button type="button" class="ghost-btn" data-collect="net" data-fb="fb-net">Actualiser</button>
+              <button type="button" class="ghost-btn" data-collect="net" data-fb="fbNet">Actualiser</button>
             </div>
-            <p class="modal-feedback" id="fb-net"></p>
+            <p class="modal-feedback" data-role="fbNet"></p>
             <div class="table-scroll">
               <table class="list-table">
                 <thead>
@@ -346,28 +349,28 @@
                     <th>Processus</th>
                   </tr>
                 </thead>
-                <tbody id="tb-net"></tbody>
+                <tbody data-role="tbNet"></tbody>
               </table>
             </div>
           </section>
 
-          <section class="pane" id="pane-fichiers">
+          <section class="pane" data-pane="fichiers">
             <div class="pane-bar">
-              <input id="files-path" class="text-input" type="text" value="C:\" spellcheck="false" />
-              <button type="button" class="ghost-btn" id="files-open">Ouvrir</button>
+              <input data-role="files-path" class="text-input" type="text" value="C:\" spellcheck="false" />
+              <button type="button" class="ghost-btn" data-role="files-open">Ouvrir</button>
             </div>
             <div class="pane-bar">
-              <input type="file" id="files-upload" class="file-input" />
-              <button type="button" class="ghost-btn" id="files-send">Envoyer dans ce dossier</button>
+              <input type="file" data-role="files-upload" class="file-input" />
+              <button type="button" class="ghost-btn" data-role="files-send">Envoyer dans ce dossier</button>
             </div>
-            <p class="modal-feedback" id="fb-files"></p>
-            <p class="received" id="files-received" hidden></p>
+            <p class="modal-feedback" data-role="fbFiles"></p>
+            <p class="received" data-role="files-received" hidden></p>
             <div class="table-scroll">
               <table class="list-table">
                 <thead>
                   <tr><th>Nom</th><th>Taille</th><th>Date</th><th></th></tr>
                 </thead>
-                <tbody id="tb-files"></tbody>
+                <tbody data-role="tbFiles"></tbody>
               </table>
             </div>
             <p class="modal-hint" style="margin-top: 0.6rem">
@@ -375,65 +378,114 @@
             </p>
           </section>
 
-          <section class="pane" id="pane-ecran">
+          <section class="pane" data-pane="ecran">
             <div class="pane-bar">
-              <button type="button" class="primary-btn" id="screen-start">Afficher l’écran</button>
-              <button type="button" class="ghost-btn" id="screen-stop">Arrêter</button>
-              <span class="modal-feedback" id="fb-ecran"></span>
+              <button type="button" class="primary-btn" data-role="screen-start">Afficher l’écran</button>
+              <button type="button" class="ghost-btn" data-role="screen-stop">Arrêter</button>
+              <span class="modal-feedback" data-role="fbEcran"></span>
             </div>
             <p class="modal-hint">
               Image seule, sans contrôle de la souris ni du clavier. La personne au poste doit accepter ; un
               bouton « Arrêter l’action » apparaît sur son écran.
             </p>
             <div class="screen-wrap">
-              <img id="screen-img" alt="Écran du client" hidden />
+              <img data-role="screen-img" alt="Écran du client" hidden />
             </div>
           </section>
 
-          <section class="pane" id="pane-terminal">
+          <section class="pane" data-pane="terminal">
             <div class="pane-bar">
               <input
-                id="shell-cmd"
+                data-role="shell-cmd"
                 class="text-input"
                 type="text"
                 placeholder="Ex. : ipconfig /all"
                 maxlength="500"
                 spellcheck="false"
               />
-              <button type="button" class="primary-btn" id="shell-run">Exécuter</button>
+              <button type="button" class="primary-btn" data-role="shell-run">Exécuter</button>
             </div>
             <p class="modal-hint">
               La personne au poste doit accepter. Chaque commande est visible et enregistrée dans le journal.
               Sortie limitée à 64 Ko et 15 s.
             </p>
-            <p class="modal-feedback" id="fb-shell"></p>
-            <pre class="shell-out" id="shell-out"></pre>
+            <p class="modal-feedback" data-role="fbShell"></p>
+            <pre class="shell-out" data-role="shell-out"></pre>
           </section>
 
-          <section class="pane" id="pane-notes">
+          <section class="pane" data-pane="notes">
             <div class="modal-section">
               <h3>Note interne</h3>
               <label class="modal-field" for="note-text">
                 Visible seulement dans l’interface (enregistrée sur le serveur).
               </label>
-              <textarea id="note-text" rows="5" maxlength="2000" placeholder="Note sur ce poste…"></textarea>
+              <textarea data-role="note-text" rows="5" maxlength="2000" placeholder="Note sur ce poste…"></textarea>
               <div class="modal-actions">
-                <button type="button" class="primary-btn" id="note-save">Enregistrer la note</button>
-                <span class="modal-feedback" id="note-feedback"></span>
+                <button type="button" class="primary-btn" data-role="note-save">Enregistrer la note</button>
+                <span class="modal-feedback" data-role="noteFeedback"></span>
               </div>
             </div>
           </section>
 
-          <section class="pane" id="pane-journal">
+          <section class="pane" data-pane="journal">
             <p class="modal-hint">
               Dernières actions envoyées à ce client et réponses de la personne au poste.
             </p>
-            <ul class="audit-list" id="audit-list"></ul>
+            <ul class="audit-list" data-role="audit-list"></ul>
           </section>
         </div>
         <footer class="modal-foot">
-          <span class="modal-feedback" id="modal-feedback"></span>
-          <button type="button" id="client-modal-close">Fermer</button>
+          <span class="modal-feedback" data-role="footer"></span>
+          <button type="button" class="ghost-btn" data-role="close2">Fermer</button>
+        </footer>
+      </section>
+    </template>
+
+    <!-- Barre des tâches : fenêtres client ouvertes -->
+    <div class="taskbar" id="taskbar" hidden>
+      <div class="taskbar-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <path d="M8 20h8M12 16v4" />
+        </svg>
+        <span>Fenêtres client</span>
+      </div>
+      <div class="taskbar-items" id="taskbar-items"></div>
+      <button type="button" class="taskbar-close-all" id="taskbar-close-all">Tout fermer</button>
+    </div>
+
+    <!-- Fenêtre pour plusieurs clients cochés -->
+    <div class="modal-overlay" id="group-modal" hidden>
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="group-title">
+        <header class="modal-head">
+          <div class="modal-title">
+            <h2 id="group-title">Clients sélectionnés</h2>
+            <p class="modal-sub" id="group-sub"></p>
+          </div>
+          <button type="button" class="modal-x" id="group-x" aria-label="Fermer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </header>
+        <div class="modal-body">
+          <div class="modal-section">
+            <h3>Main</h3>
+            <p class="modal-hint">
+              Envoie un même message à tous les clients cochés : il s’affiche dans une boîte de dialogue sur
+              chaque poste.
+            </p>
+            <label class="modal-field" for="group-text">Message</label>
+            <textarea id="group-text" rows="4" maxlength="500" placeholder="Écris ton message…"></textarea>
+            <div class="modal-actions">
+              <button type="button" id="group-send" class="primary-btn">Envoyer</button>
+              <button type="button" id="group-reconnect" class="ghost-btn">Reconnecter</button>
+              <span class="modal-feedback" id="group-feedback"></span>
+            </div>
+          </div>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" id="group-close">Fermer</button>
         </footer>
       </section>
     </div>
