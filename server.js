@@ -25,7 +25,7 @@ const MIME = {
   ".js": "text/javascript; charset=utf-8",
 };
 
-// id -> { id, name, os, arch, user, ip, country, countryCode, status,
+// id -> { id, name, os, arch, version, user, ip, country, countryCode, status,
 //         pingMs, idleSeconds, caption, connectedAt, lastSeen, statusUpdatedAt }
 const clients = new Map();
 // id -> { res, ping } : flux ouvert par chaque client executable
@@ -132,6 +132,7 @@ function publicClients() {
         name: c.name,
         os: c.os,
         arch: c.arch,
+        version: c.version || "",
         user: c.user || "",
         ip: c.ip,
         country: c.country || "",
@@ -216,6 +217,7 @@ function handleClientStream(req, res, params) {
   const name = cleanText(params.get("name"), "Client sans nom", 60);
   const os = cleanText(params.get("os"), "inconnu", 40);
   const arch = cleanText(params.get("arch"), "inconnu", 24);
+  const version = cleanText(params.get("ver"), "", 24).replace(/[^A-Za-z0-9._-]/g, "");
   const ip = cleanIp(req.socket.remoteAddress);
   const now = new Date().toISOString();
 
@@ -234,6 +236,7 @@ function handleClientStream(req, res, params) {
     name,
     os,
     arch,
+    version: version || (sameIp ? old.version || "" : ""),
     user: sameIp ? old.user || "" : "",
     ip,
     country: sameIp ? old.country || "" : "",

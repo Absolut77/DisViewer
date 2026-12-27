@@ -77,6 +77,7 @@ int client_init(const Options *o) {
     char os_name[40];
     char enc_name[512];
     char enc_os[128];
+    char enc_ver[32];
 
     if (!parse_server_url(o->server, g_client.host, sizeof g_client.host, &g_client.port)) return 0;
     to_wide(g_client.host, g_client.whost, 256);
@@ -93,9 +94,10 @@ int client_init(const Options *o) {
     make_id(name, g_client.user, os_name, g_client.id, sizeof g_client.id);
     url_encode(name, enc_name, sizeof enc_name);
     url_encode(os_name, enc_os, sizeof enc_os);
+    url_encode(APP_VERSION, enc_ver, sizeof enc_ver);
     snprintf(g_client.stream_path, sizeof g_client.stream_path,
-             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s",
-             g_client.id, enc_name, enc_os, ARCH_NAME);
+             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s&ver=%s",
+             g_client.id, enc_name, enc_os, ARCH_NAME, enc_ver);
 
     g_client.w_name[0] = 0;
     if (o->name && *o->name) {

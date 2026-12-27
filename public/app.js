@@ -135,6 +135,10 @@ function fillGeo(td, client) {
   td.replaceChildren(wrap);
 }
 
+function agentLabel(client) {
+  return client.version ? `agent v${client.version}` : "agent inconnu";
+}
+
 function idleText(client, now) {
   if (client.status === "offline") return "—";
   if (typeof client.idleSeconds !== "number" || client.idleSeconds < 0) return "—";
@@ -233,8 +237,11 @@ function updateRow(tr, client, now) {
 
   const osName = client.os && client.os !== "inconnu" ? client.os : "—";
   setText(r.osName, osName);
-  setText(r.osArch, client.arch || "");
-  r.osArch.hidden = !client.arch;
+  const subParts = [];
+  if (client.arch) subParts.push(client.arch);
+  subParts.push(agentLabel(client));
+  setText(r.osArch, subParts.join(" · "));
+  r.osArch.hidden = false;
 
   fillGeo(r.geo, client);
   setText(r.ip, client.ip || "—");
@@ -528,7 +535,7 @@ function openClientModal(id) {
   activeIds = [id];
   clientModalTitle.textContent = client.name || "Client sans nom";
   const online = client.status !== "offline";
-  clientModalSub.textContent = `#${client.id} · ${online ? "En attente" : "Hors ligne"}`;
+  clientModalSub.textContent = `#${client.id} · ${agentLabel(client)} · ${online ? "En attente" : "Hors ligne"}`;
   showClientModal();
 }
 

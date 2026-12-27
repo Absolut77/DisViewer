@@ -48,6 +48,11 @@
 #define DEFAULT_MUTEX "DisViewerClientInstance"
 #endif
 
+/* Version du client : envoyee au serveur et affichee dans l'interface. */
+#ifndef APP_VERSION
+#define APP_VERSION "1.0.0"
+#endif
+
 #define RETRY_DELAY_SEC 2
 #define STATUS_INTERVAL_SEC 2
 

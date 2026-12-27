@@ -76,7 +76,7 @@ Pages et points d'entrée :
 
 - `/` : interface.
 - `GET /api/events` : flux temps réel pour l'interface.
-- `GET /api/client/stream` : flux permanent d'un client.
+- `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
 - `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
 - `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
@@ -141,7 +141,8 @@ sans attendre.
 - **Statut** : En attente / Hors ligne.
 - **Utilisateur** : compte Windows de la personne.
 - **Système** : Windows 11, Windows 10, Windows 8.1, Windows 8, Windows 7,
-  avec l'architecture (amd64, arm64…).
+  avec l'architecture (amd64, arm64…) et la version de l'agent (ex. « agent v1.0.0 »).
+  Un ancien client qui n'envoie pas de version est marqué « agent inconnu ».
 - **Provenance** : pays déduit de l'adresse IP, avec son drapeau.
   Les adresses locales (127.0.0.1, 192.168.x.x, 10.x.x.x…) sont marquées
   « Réseau local ». Pour les adresses publiques, le serveur interroge le
@@ -156,6 +157,8 @@ sans attendre.
 ## Comment ça marche
 
 - Le client ouvre une requête HTTP permanente vers `/api/client/stream`.
+  La version de l'agent (`APP_VERSION` dans `client/client.h`) est envoyée
+  dans l'adresse de ce flux, à chaque connexion.
 - Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
   d'utilisateur, le temps d'inactivité, la fenêtre active et le ping mesuré.
 - Le serveur envoie les événements au format SSE (texte simple).
