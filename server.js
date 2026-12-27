@@ -7,11 +7,17 @@ const { execFile } = require("child_process");
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
-const CLIENT_SOURCE = path.join(__dirname, "client", "main.c");
+const CLIENT_DIR = path.join(__dirname, "client");
+// Tous les fichiers source du client (le serveur les compile ensemble).
+const CLIENT_SOURCES = ["main.c", "config.c", "system.c", "net.c", "ui.c"].map((name) =>
+  path.join(CLIENT_DIR, name)
+);
 const COMPILER_DIR = path.join(__dirname, "compiler");
 const KEEPALIVE_MS = 20000;
 const GEO_TIMEOUT_MS = 4000;
 const BUILD_TIMEOUT_MS = 60000;
+const OFFLINE_TTL_MS = 7 * 24 * 3600 * 1000;
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -28,6 +34,8 @@ const clientStreams = new Map();
 const dashboards = new Set();
 // ip -> { country, countryCode } (resultats reussis seulement)
 const geoCache = new Map();
+// Vrai pendant une compilation (une seule a la fois).
+let buildRunning = false;
 
 /* ---------------------------- Outils ---------------------------- */
 
@@ -143,8 +151,18 @@ function publicClients() {
     });
 }
 
+// Ecrit dans un flux SSE sans jamais lever d'erreur si le client est parti.
+function writeRaw(res, chunk) {
+  if (res.writableEnded || res.destroyed) return;
+  try {
+    res.write(chunk);
+  } catch {
+    /* flux deja ferme */
+  }
+}
+
 function sendEvent(res, payload) {
-  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  writeRaw(res, `data: ${JSON.stringify(payload)}\n\n`);
 }
 
 function broadcastClients() {
@@ -155,6 +173,23 @@ function broadcastClients() {
   };
   for (const res of dashboards) sendEvent(res, payload);
 }
+
+// Retire les clients hors ligne depuis plus de 7 jours.
+function pruneOfflineClients() {
+  const limit = Date.now() - OFFLINE_TTL_MS;
+  let removed = false;
+  for (const [id, client] of clients) {
+    if (client.status !== "offline" || clientStreams.has(id)) continue;
+    const seen = Date.parse(client.lastSeen || "");
+    if (Number.isFinite(seen) && seen < limit) {
+      clients.delete(id);
+      removed = true;
+    }
+  }
+  if (removed) broadcastClients();
+}
+
+setInterval(pruneOfflineClients, PRUNE_INTERVAL_MS).unref();
 
 function openStream(req, res) {
   res.writeHead(200, {
@@ -185,7 +220,7 @@ function handleClientStream(req, res, params) {
   const previous = clientStreams.get(id);
   if (previous) {
     clearInterval(previous.ping);
-    previous.res.end();
+    if (!previous.res.writableEnded) previous.res.end();
   }
 
   const old = clients.get(id);
@@ -210,7 +245,7 @@ function handleClientStream(req, res, params) {
   };
   clients.set(id, client);
 
-  const ping = setInterval(() => res.write(": ping\n\n"), KEEPALIVE_MS);
+  const ping = setInterval(() => writeRaw(res, ": ping\n\n"), KEEPALIVE_MS);
   const stream = { res, ping };
   clientStreams.set(id, stream);
 
@@ -281,7 +316,7 @@ function handleDashboardStream(req, res) {
     clients: publicClients(),
     serverTime: new Date().toISOString(),
   });
-  const ping = setInterval(() => res.write(": ping\n\n"), KEEPALIVE_MS);
+  const ping = setInterval(() => writeRaw(res, ": ping\n\n"), KEEPALIVE_MS);
   res.on("close", () => {
     clearInterval(ping);
     dashboards.delete(res);
@@ -395,9 +430,20 @@ function handleBuild(req, res) {
           "Compilateur introuvable. Décompresse w64devkit dans le dossier compiler/ du serveur (gcc.exe doit être dans compiler/bin/).",
       });
     }
-    if (!fs.existsSync(CLIENT_SOURCE)) {
-      return sendJson(res, 500, { ok: false, error: "Source introuvable : client/main.c." });
+    const missing = CLIENT_SOURCES.find((file) => !fs.existsSync(file));
+    if (missing) {
+      return sendJson(res, 500, {
+        ok: false,
+        error: `Source introuvable : client/${path.basename(missing)}.`,
+      });
     }
+    if (buildRunning) {
+      return sendJson(res, 429, {
+        ok: false,
+        error: "Une compilation est déjà en cours. Réessaie dans un instant.",
+      });
+    }
+    buildRunning = true;
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-build-"));
     const cfgPath = path.join(dir, "build_config.h");
@@ -416,7 +462,7 @@ function handleBuild(req, res) {
       cfgPath,
       "-o",
       outPath,
-      CLIENT_SOURCE,
+      ...CLIENT_SOURCES,
       "-lwinhttp",
       "-lshell32",
       "-ladvapi32",
@@ -447,6 +493,7 @@ function handleBuild(req, res) {
           res.end(data);
         }
       } finally {
+        buildRunning = false;
         try {
           fs.rmSync(dir, { recursive: true, force: true });
         } catch {

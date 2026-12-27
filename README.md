@@ -23,7 +23,11 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
 
 - `server.js`, `public/` : le serveur web et l'interface.
 - `start.bat` : script Windows qui lance le serveur.
-- `client/main.c` : le code source du client C.
+- `client/` : le code source du client C, en plusieurs fichiers :
+  `client.h` (types et prototypes communs), `main.c` (point d'entrée),
+  `config.c` (options, adresse, identité), `system.c` (infos Windows et
+  utilitaires), `net.c` (WinHTTP, flux, statut), `ui.c` (fenêtre, icône,
+  persistance, processus surveillant).
 - `compiler/` : le compilateur local qui sert à créer les clients
   (il faut y décompresser w64devkit, voir `compiler/README.txt`).
   Ce dossier n'est pas envoyé sur GitHub.
@@ -40,8 +44,9 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
    généré (MD5 de la date et de l'heure exacte) ; le bouton « Générer » en
    crée un nouveau à chaque clic. Puis clique sur « Compiler le client ».
 3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
-   par défaut à l'adresse et au port indiqués. `client/main.c` n'est pas
-   modifié : l'adresse et le mutex sont intégrés à la compilation.
+   par défaut à l'adresse et au port indiqués. Les sources de `client/`
+   ne sont pas modifiées : l'adresse et le mutex sont intégrés à la
+   compilation.
    Deux clients avec le même mutex ne peuvent pas tourner en même temps
    sur le même poste : le second lancement s'arrête tout de suite.
 
@@ -73,7 +78,7 @@ Pages et points d'entrée :
 Il faut le compilateur w64devkit (gcc pour Windows). Dans le dossier `client` :
 
 ```bat
-gcc -Os -s -mwindows -o disviewer-client.exe main.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
+gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
 ```
 
 Résultat : un seul fichier d'environ 24 Ko.
@@ -143,4 +148,6 @@ sans attendre.
 - Le serveur envoie les événements au format SSE (texte simple).
 - L'interface du navigateur écoute `/api/events` et se met à jour en direct.
 - Si le flux d'un client se ferme, son statut passe à « Hors ligne ».
+- Les clients hors ligne depuis plus de 7 jours sont retirés de la liste.
+- Une seule compilation du Builder tourne à la fois (sinon : réponse 429).
 - `GET /api/clients` renvoie la liste au format JSON.
