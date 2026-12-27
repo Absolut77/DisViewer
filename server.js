@@ -504,6 +504,28 @@ function handleBuild(req, res) {
   });
 }
 
+// POST /api/client/command { id, action, text } -> envoie un ordre au client.
+function handleClientCommand(req, res) {
+  readJsonBody(req, 4096, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
+
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+    const stream = clientStreams.get(id);
+    if (!id || !stream || !clients.has(id)) {
+      return sendJson(res, 404, { ok: false, error: "Client hors ligne." });
+    }
+    if (body.action !== "message") {
+      return sendJson(res, 400, { ok: false, error: "Action inconnue." });
+    }
+    const text = cleanText(body.text, "", 500);
+    if (!text) return sendJson(res, 400, { ok: false, error: "Message vide." });
+
+    sendEvent(stream.res, { type: "order", action: "message", text });
+    console.log(`Message envoyé au client ${id}`);
+    sendJson(res, 200, { ok: true });
+  });
+}
+
 function serveStatic(req, res, pathname) {
   const name = pathname === "/" ? "/index.html" : pathname;
   const filePath = path.normalize(path.join(PUBLIC_DIR, name));
@@ -536,6 +558,13 @@ const server = http.createServer((req, res) => {
       return;
     }
     return handleBuild(req, res);
+  }
+  if (pathname === "/api/client/command") {
+    if (req.method !== "POST") {
+      sendJson(res, 405, { ok: false, error: "Méthode non autorisée." });
+      return;
+    }
+    return handleClientCommand(req, res);
   }
   if (req.method !== "GET") {
     res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });

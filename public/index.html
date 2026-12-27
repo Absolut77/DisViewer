@@ -176,6 +176,50 @@
       </main>
     </div>
 
+    <!-- Menu contextuel des clients -->
+    <div class="ctx-menu" id="client-menu" role="menu" hidden>
+      <button type="button" role="menuitem" id="client-menu-open">Ouvrir le client</button>
+    </div>
+
+    <!-- Fenetre d'un client -->
+    <div class="modal-overlay" id="client-modal" hidden>
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="client-modal-title">
+        <header class="modal-head">
+          <div class="modal-title">
+            <h2 id="client-modal-title">Client</h2>
+            <p class="modal-sub" id="client-modal-sub"></p>
+          </div>
+          <button type="button" class="modal-x" id="client-modal-x" aria-label="Fermer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </header>
+        <div class="modal-body">
+          <section class="modal-section">
+            <h3>Main</h3>
+            <p class="modal-hint">
+              Envoie un message : il s’affiche dans une boîte de dialogue sur le poste du client.
+            </p>
+            <label class="modal-field" for="msg-text">Message</label>
+            <textarea
+              id="msg-text"
+              rows="4"
+              maxlength="500"
+              placeholder="Écris ton message…"
+            ></textarea>
+            <div class="modal-actions">
+              <button type="button" id="msg-send" class="primary-btn">Envoyer</button>
+              <span class="modal-feedback" id="msg-feedback"></span>
+            </div>
+          </section>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" id="client-modal-close">Fermer</button>
+        </footer>
+      </section>
+    </div>
+
     <script src="/app.js"></script>
   </body>
 </html>

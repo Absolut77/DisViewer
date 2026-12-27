@@ -139,6 +139,7 @@ function idleText(client, now) {
 
 function buildRow(client, now) {
   const tr = document.createElement("tr");
+  tr.dataset.id = client.id;
   const online = client.status !== "offline";
 
   const tdClient = document.createElement("td");
@@ -374,3 +375,126 @@ buildForm.addEventListener("submit", async (event) => {
 });
 
 generateMutex();
+
+/* ------------------------------------------------------------------ */
+/* Clic droit sur un client : menu + fenetre du client                 */
+/* ------------------------------------------------------------------ */
+
+const clientMenu = document.getElementById("client-menu");
+const clientMenuOpen = document.getElementById("client-menu-open");
+const clientModal = document.getElementById("client-modal");
+const clientModalTitle = document.getElementById("client-modal-title");
+const clientModalSub = document.getElementById("client-modal-sub");
+const clientModalX = document.getElementById("client-modal-x");
+const clientModalClose = document.getElementById("client-modal-close");
+const msgText = document.getElementById("msg-text");
+const msgSend = document.getElementById("msg-send");
+const msgFeedback = document.getElementById("msg-feedback");
+
+let activeClientId = null;
+let menuClientId = null;
+
+function hideClientMenu() {
+  clientMenu.hidden = true;
+  menuClientId = null;
+}
+
+function showClientMenu(x, y, id) {
+  menuClientId = id;
+  clientMenu.hidden = false;
+  const rect = clientMenu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+  clientMenu.style.left = `${left}px`;
+  clientMenu.style.top = `${top}px`;
+}
+
+// Clic droit sur une ligne du tableau : menu « Ouvrir le client ».
+tbody.addEventListener("contextmenu", (event) => {
+  const row = event.target.closest("tr[data-id]");
+  if (!row) return;
+  event.preventDefault();
+  showClientMenu(event.clientX, event.clientY, row.dataset.id);
+});
+
+window.addEventListener("click", (event) => {
+  if (!clientMenu.hidden && !clientMenu.contains(event.target)) hideClientMenu();
+});
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideClientMenu();
+});
+window.addEventListener("resize", hideClientMenu);
+window.addEventListener("scroll", hideClientMenu, true);
+
+function setMsgFeedback(text, kind) {
+  msgFeedback.textContent = text || "";
+  msgFeedback.className = "modal-feedback" + (kind ? ` ${kind}` : "");
+}
+
+function openClientModal(id) {
+  const client = clients.find((c) => c.id === id);
+  if (!client) return;
+  activeClientId = id;
+  clientModalTitle.textContent = client.name || "Client sans nom";
+  const online = client.status !== "offline";
+  clientModalSub.textContent = `#${client.id} · ${online ? "En attente" : "Hors ligne"}`;
+  msgText.value = "";
+  setMsgFeedback("", "");
+  msgSend.disabled = false;
+  clientModal.hidden = false;
+  document.body.classList.add("modal-open");
+  msgText.focus();
+}
+
+function closeClientModal() {
+  clientModal.hidden = true;
+  document.body.classList.remove("modal-open");
+  activeClientId = null;
+}
+
+clientMenuOpen.addEventListener("click", () => {
+  const id = menuClientId;
+  hideClientMenu();
+  if (id) openClientModal(id);
+});
+
+clientModalX.addEventListener("click", closeClientModal);
+clientModalClose.addEventListener("click", closeClientModal);
+
+async function sendMessageToClient() {
+  const id = activeClientId;
+  if (!id) return;
+  const text = msgText.value.trim();
+  if (!text) {
+    setMsgFeedback("Écris un message.", "err");
+    msgText.focus();
+    return;
+  }
+  msgSend.disabled = true;
+  setMsgFeedback("Envoi…", "");
+  try {
+    const res = await fetch("/api/client/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action: "message", text }),
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* réponse illisible */
+    }
+    if (!res.ok || !data || !data.ok) {
+      setMsgFeedback((data && data.error) || "Envoi impossible.", "err");
+      return;
+    }
+    setMsgFeedback("Message envoyé.", "ok");
+    msgText.value = "";
+  } catch {
+    setMsgFeedback("Serveur injoignable.", "err");
+  } finally {
+    msgSend.disabled = false;
+  }
+}
+
+msgSend.addEventListener("click", sendMessageToClient);

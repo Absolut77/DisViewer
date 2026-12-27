@@ -6,9 +6,76 @@ typedef struct {
     size_t len;
 } LineReader;
 
-/* Evenements du serveur (lignes "data: {...}"). Les ordres seront traites ici. */
+/* Extrait une chaine d'un petit objet JSON plat (guillemets et \uXXXX). */
+static int json_get_string(const char *json, const char *key, char *out, size_t outlen) {
+    char pattern[64];
+    const char *p;
+    size_t o = 0;
+
+    if (!json || !key || outlen == 0) return 0;
+    snprintf(pattern, sizeof pattern, "\"%s\":", key);
+    p = strstr(json, pattern);
+    if (!p) return 0;
+    p += strlen(pattern);
+    while (*p == ' ') p++;
+    if (*p != '"') return 0;
+    p++;
+    while (*p && *p != '"') {
+        if (*p == '\\' && p[1]) {
+            p++;
+            switch (*p) {
+                case 'n': if (o + 1 < outlen) out[o++] = '\n'; break;
+                case 't': if (o + 1 < outlen) out[o++] = '\t'; break;
+                case 'r': if (o + 1 < outlen) out[o++] = '\r'; break;
+                case 'b': if (o + 1 < outlen) out[o++] = '\b'; break;
+                case 'f': if (o + 1 < outlen) out[o++] = '\f'; break;
+                case 'u':
+                    /* \uXXXX : ASCII simple ; le reste devient '?'. */
+                    if (p[1] && p[2] && p[3] && p[4]) {
+                        unsigned cp = 0;
+                        int k;
+                        int ok = 1;
+                        for (k = 1; k <= 4; k++) {
+                            char c = p[k];
+                            cp <<= 4;
+                            if (c >= '0' && c <= '9') cp |= (unsigned)(c - '0');
+                            else if (c >= 'a' && c <= 'f') cp |= (unsigned)(c - 'a' + 10);
+                            else if (c >= 'A' && c <= 'F') cp |= (unsigned)(c - 'A' + 10);
+                            else { ok = 0; break; }
+                        }
+                        if (ok) {
+                            if (o + 1 < outlen) out[o++] = cp < 0x80 ? (char)cp : '?';
+                            p += 4;
+                        }
+                    }
+                    break;
+                default: if (o + 1 < outlen) out[o++] = *p; break;
+            }
+            p++;
+        } else {
+            if (o + 1 < outlen) out[o++] = *p;
+            p++;
+        }
+    }
+    out[o] = 0;
+    return 1;
+}
+
+/* Evenements du serveur (lignes "data: {...}"). */
 static void handle_event(const char *line) {
-    (void)line;
+    const char *json;
+    char action[32];
+    char text[512];
+
+    if (strncmp(line, "data:", 5) != 0) return;
+    json = line + 5;
+    while (*json == ' ') json++;
+
+    if (!strstr(json, "\"type\":\"order\"")) return;
+    if (!json_get_string(json, "action", action, sizeof action)) return;
+    if (strcmp(action, "message") != 0) return;
+    if (!json_get_string(json, "text", text, sizeof text)) return;
+    ui_show_message(text);
 }
 
 static void feed_lines(LineReader *r, const char *data, size_t n) {

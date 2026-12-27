@@ -60,6 +60,11 @@ Une barre à gauche donne accès à trois onglets :
   ping moyen) et liste des clients connectés en ce moment.
 - **Clients** : tableau complet de tous les clients (statut, utilisateur,
   système, provenance, IP, ping, inactivité, fenêtre active, connexion).
+  Un clic droit sur un client ouvre le menu « Ouvrir le client », qui
+  affiche une fenêtre d'interactions (à fermer avec la croix en haut à
+  droite ou le bouton « Fermer » en bas). Section **Main** : un message
+  à envoyer ; il s'affiche dans une boîte de dialogue Windows sur le
+  poste du client.
 - **Builder** : création du client (adresse, port, mutex avec bouton
   « Générer », compilation, téléchargement de l'exécutable Windows).
 
@@ -71,6 +76,8 @@ Pages et points d'entrée :
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
 - `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
 - `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
+- `POST /api/client/command` : envoie un ordre à un client connecté
+  (`{"id": ..., "action": "message", "text": ...}`).
 - `GET /api/clients` : liste des clients au format JSON.
 
 ## Compiler le client (Windows uniquement)
@@ -81,7 +88,7 @@ Il faut le compilateur w64devkit (gcc pour Windows). Dans le dossier `client` :
 gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32
 ```
 
-Résultat : un seul fichier d'environ 24 Ko.
+Résultat : un seul fichier d'environ 26 Ko.
 L'exécutable n'utilise que des fichiers déjà présents dans Windows 10/11
 (`WINHTTP.dll`, `USER32.dll`, `GDI32.dll`, `SHELL32.dll`, `ADVAPI32.dll`,
 `KERNEL32.dll`, le runtime C universel). Rien d'autre à installer sur
@@ -148,6 +155,8 @@ sans attendre.
 - Le serveur envoie les événements au format SSE (texte simple).
 - L'interface du navigateur écoute `/api/events` et se met à jour en direct.
 - Si le flux d'un client se ferme, son statut passe à « Hors ligne ».
+- Le serveur envoie un ordre à un client par un événement `order` sur son
+  flux ; le client affiche le message reçu dans une boîte de dialogue.
 - Les clients hors ligne depuis plus de 7 jours sont retirés de la liste.
 - Une seule compilation du Builder tourne à la fois (sinon : réponse 429).
 - `GET /api/clients` renvoie la liste au format JSON.

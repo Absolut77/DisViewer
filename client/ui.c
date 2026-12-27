@@ -4,6 +4,7 @@
 #define WM_TRAY_MSG (WM_APP + 1)
 #define WM_STATUS_MSG (WM_APP + 2)
 #define WM_PING_MSG (WM_APP + 3)
+#define WM_ORDER_MSG (WM_APP + 4)
 
 #define ID_BTN_QUIT 101
 #define ID_BTN_PERSIST 102
@@ -205,6 +206,25 @@ void ui_report_ping(int ms) {
     if (g_hwnd) PostMessageW(g_hwnd, WM_PING_MSG, (WPARAM)ms, 0);
 }
 
+/* Affiche un message du serveur. Le texte est copie sur le tas : il est
+ * libere par la fenetre apres la boite de dialogue. */
+void ui_show_message(const char *utf8) {
+    wchar_t *copy;
+    size_t len;
+
+    if (!g_hwnd || !utf8 || !*utf8) return;
+    len = strlen(utf8) + 1;
+    copy = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, len * sizeof(wchar_t));
+    if (!copy) return;
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, copy, (int)len) <= 0) {
+        HeapFree(GetProcessHeap(), 0, copy);
+        return;
+    }
+    if (!PostMessageW(g_hwnd, WM_ORDER_MSG, 0, (LPARAM)copy)) {
+        HeapFree(GetProcessHeap(), 0, copy);
+    }
+}
+
 static void show_main_window(void) {
     ShowWindow(g_hwnd, SW_RESTORE);
     SetForegroundWindow(g_hwnd);
@@ -287,6 +307,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_last_ping = (int)wp;
             update_status_label();
             return 0;
+        case WM_ORDER_MSG: {
+            wchar_t *text = (wchar_t *)lp;
+            if (text) {
+                MessageBoxW(hwnd, text, L"DisViewer", MB_OK | MB_ICONINFORMATION);
+                HeapFree(GetProcessHeap(), 0, text);
+            }
+            return 0;
+        }
         case WM_POWERBROADCAST:
             /* Retour de veille : on se reconnecte tout de suite. */
             if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND ||

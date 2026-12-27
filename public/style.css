@@ -27,6 +27,10 @@ body {
   margin: 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   min-height: 100vh;
   background:
@@ -696,6 +700,252 @@ td.caption {
   font-size: 0.88rem;
   color: var(--muted);
   white-space: pre-wrap;
+}
+
+/* ---------- Menu contextuel et fenêtre client ---------- */
+
+body.modal-open {
+  overflow: hidden;
+}
+
+.ctx-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 190px;
+  padding: 0.35rem;
+  background: #151a22;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.75);
+}
+
+.ctx-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 0.88rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 7px;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.ctx-menu button:hover {
+  background: rgba(92, 141, 245, 0.14);
+  color: #fff;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(5, 7, 10, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.modal {
+  width: 100%;
+  max-width: 520px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 120px), var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.9);
+  overflow: hidden;
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-title h2 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.modal-sub {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.modal-x {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.modal-x svg {
+  width: 16px;
+  height: 16px;
+}
+
+.modal-x:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--line);
+  color: #fff;
+}
+
+.modal-body {
+  padding: 1.15rem 1.25rem 0.35rem;
+}
+
+.modal-section h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--accent-bright);
+}
+
+.modal-hint {
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.modal-field {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.modal textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 92px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0d1117;
+  color: var(--text);
+  padding: 0.7rem 0.9rem;
+  font: inherit;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.modal textarea::placeholder {
+  color: var(--faint);
+}
+
+.modal textarea:focus {
+  outline: none;
+  border-color: rgba(92, 141, 245, 0.65);
+  box-shadow: 0 0 0 3px rgba(92, 141, 245, 0.16);
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-top: 0.75rem;
+}
+
+.modal-actions .primary-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 0.68rem 1.15rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(180deg, #6b9dff 0%, #4d7ff0 100%);
+  box-shadow:
+    0 10px 22px -12px rgba(77, 127, 240, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  transition:
+    filter 0.15s ease,
+    transform 0.1s ease;
+}
+
+.modal-actions .primary-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.modal-actions .primary-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.modal-actions .primary-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.modal-feedback {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.modal-feedback.ok {
+  color: #58dda6;
+}
+
+.modal-feedback.err {
+  color: var(--danger);
+}
+
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 1rem 1.25rem 1.15rem;
+}
+
+.modal-foot button {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 0.6rem 1.15rem;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.modal-foot button:hover {
+  border-color: rgba(92, 141, 245, 0.5);
+  background: rgba(92, 141, 245, 0.1);
+  color: #fff;
 }
 
 /* ---------- Petit écran ---------- */

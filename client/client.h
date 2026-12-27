@@ -113,6 +113,7 @@ int ui_run(void);
 void ui_hide_window(void);
 void ui_report_status(int code);
 void ui_report_ping(int ms);
+void ui_show_message(const char *utf8);
 int watchdog_run(DWORD parent_pid);
 
 #endif
