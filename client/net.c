@@ -1,10 +1,5 @@
-/* Reseau : flux SSE permanent, envoi du statut, threads de fond. */
+/* Reseau : flux permanent (presence), envoi du statut, threads de fond. */
 #include "client.h"
-
-typedef struct {
-    char buf[LINE_MAX_LEN];
-    size_t len;
-} LineReader;
 
 /* Extrait une chaine d'un petit objet JSON plat (guillemets et \uXXXX). */
 static int json_get_string(const char *json, const char *key, char *out, size_t outlen) {
@@ -61,37 +56,26 @@ static int json_get_string(const char *json, const char *key, char *out, size_t 
     return 1;
 }
 
-/* Evenements du serveur (lignes "data: {...}"). */
-static void handle_event(const char *line) {
-    const char *json;
-    char action[32];
-    char text[512];
+/* Traite les ordres remis dans la reponse de statut :
+ * {"ok":true,"orders":[{"action":"message","text":"..."}]} */
+static void parse_orders(const char *body) {
+    const char *p = strstr(body, "\"orders\"");
+    if (!p) return;
+    while ((p = strstr(p, "\"action\":\"")) != NULL) {
+        char action[32];
+        char text[512];
+        size_t a = 0;
+        const char *t;
 
-    if (strncmp(line, "data:", 5) != 0) return;
-    json = line + 5;
-    while (*json == ' ') json++;
-
-    if (!strstr(json, "\"type\":\"order\"")) return;
-    if (!json_get_string(json, "action", action, sizeof action)) return;
-    if (strcmp(action, "message") != 0) return;
-    if (!json_get_string(json, "text", text, sizeof text)) return;
-    ui_show_message(text);
-}
-
-static void feed_lines(LineReader *r, const char *data, size_t n) {
-    size_t i;
-    for (i = 0; i < n; i++) {
-        char c = data[i];
-        if (c == '\n') {
-            while (r->len > 0 && (r->buf[r->len - 1] == '\r' || r->buf[r->len - 1] == '\n')) {
-                r->len--;
-            }
-            r->buf[r->len] = 0;
-            handle_event(r->buf);
-            r->len = 0;
-        } else if (r->len + 1 < sizeof r->buf) {
-            r->buf[r->len++] = c;
+        p += 10; /* apres "action":" */
+        while (*p && *p != '"' && *p != '\\' && a + 1 < sizeof action) action[a++] = *p++;
+        action[a] = 0;
+        t = strstr(p, "\"text\":");
+        if (!t) break;
+        if (strcmp(action, "message") == 0 && json_get_string(t, "text", text, sizeof text)) {
+            ui_show_message(text);
         }
+        p = t + 7;
     }
 }
 
@@ -131,8 +115,8 @@ static int send_status(HINTERNET session, int idle, const char *caption, int pin
     HINTERNET req = NULL;
     DWORD status = 0;
     DWORD status_size = sizeof status;
-    char body[128];
-    DWORD n = 0;
+    char body[4096];
+    DWORD total = 0;
     uint64_t t0;
     int rtt = -1;
 
@@ -154,9 +138,18 @@ static int send_status(HINTERNET session, int idle, const char *caption, int pin
         WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                             WINHTTP_NO_HEADER_INDEX);
-        WinHttpReadData(req, body, sizeof body, &n);
+        for (;;) {
+            DWORD got = 0;
+            if (total + 1 >= sizeof body) break;
+            if (!WinHttpReadData(req, body + total, (DWORD)(sizeof body - 1 - total), &got) || got == 0) {
+                break;
+            }
+            total += got;
+        }
+        body[total] = 0;
         if (status == 200) {
             rtt = (int)(now_ms() - t0);
+            parse_orders(body);
         }
     }
     WinHttpCloseHandle(req);
@@ -164,7 +157,7 @@ static int send_status(HINTERNET session, int idle, const char *caption, int pin
     return rtt;
 }
 
-/* Flux principal : reste connecte et lit les evenements.
+/* Flux principal : reste connecte (le serveur en deduit la presence).
  * "gen" est le numero de cette connexion. S'il change (reveil de
  * l'ordinateur), cette connexion est abandonnee sans toucher au statut. */
 static void run_stream(LONG gen) {
@@ -174,7 +167,6 @@ static void run_stream(LONG gen) {
     HINTERNET req = NULL;
     DWORD status = 0;
     DWORD status_size = sizeof status;
-    LineReader reader;
     char buf[2048];
     DWORD n = 0;
 
@@ -209,10 +201,9 @@ static void run_stream(LONG gen) {
     InterlockedExchange(&g_client.active_gen, gen);
     ui_report_status(STATUS_STANDBY);
 
-    reader.len = 0;
+    /* Les donnees du flux sont lues et ignorees (presence seulement). */
     while (WinHttpReadData(req, buf, sizeof buf, &n) && n > 0) {
         if (current_gen() != gen) break;
-        feed_lines(&reader, buf, n);
     }
 
     /* Fin de connexion ou echec : meme chemin pour tous les cas. */

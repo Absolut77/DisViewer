@@ -36,6 +36,8 @@ const dashboards = new Set();
 const geoCache = new Map();
 // Vrai pendant une compilation (une seule a la fois).
 let buildRunning = false;
+// id -> ordres en attente de remise au client (messages, ...)
+const pendingOrders = new Map();
 
 /* ---------------------------- Outils ---------------------------- */
 
@@ -222,6 +224,7 @@ function handleClientStream(req, res, params) {
     clearInterval(previous.ping);
     if (!previous.res.writableEnded) previous.res.end();
   }
+  pendingOrders.delete(id);
 
   const old = clients.get(id);
   const sameIp = old && old.ip === ip;
@@ -264,6 +267,7 @@ function handleClientStream(req, res, params) {
     clearInterval(ping);
     if (clientStreams.get(id) !== stream) return;
     clientStreams.delete(id);
+    pendingOrders.delete(id);
     const current = clients.get(id);
     if (current) {
       current.status = "offline";
@@ -300,11 +304,15 @@ function handleClientStatus(req, res, params) {
 
   broadcastClients();
 
+  // Ordres en attente : remis une seule fois, dans cette reponse.
+  const orders = pendingOrders.get(id);
+  if (orders && orders.length) pendingOrders.delete(id);
+
   res.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
   });
-  res.end('{"ok":true}');
+  res.end(JSON.stringify(orders && orders.length ? { ok: true, orders } : { ok: true }));
 }
 
 /* ---- Interface : flux d'evenements pour les navigateurs. ---- */
@@ -504,7 +512,7 @@ function handleBuild(req, res) {
   });
 }
 
-// POST /api/client/command { id, action, text } -> envoie un ordre au client.
+// POST /api/client/command { id, action, text } -> met un ordre en attente pour un client.
 function handleClientCommand(req, res) {
   readJsonBody(req, 4096, (err, body) => {
     if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
@@ -520,8 +528,12 @@ function handleClientCommand(req, res) {
     const text = cleanText(body.text, "", 500);
     if (!text) return sendJson(res, 400, { ok: false, error: "Message vide." });
 
-    sendEvent(stream.res, { type: "order", action: "message", text });
-    console.log(`Message envoyé au client ${id}`);
+    // Remis au client dans la reponse de son prochain /api/client/status.
+    const queue = pendingOrders.get(id) || [];
+    if (queue.length >= 20) queue.shift();
+    queue.push({ action: "message", text });
+    pendingOrders.set(id, queue);
+    console.log(`Message mis en attente pour le client ${id}`);
     sendJson(res, 200, { ok: true });
   });
 }

@@ -76,8 +76,9 @@ Pages et points d'entrée :
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
 - `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
 - `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
-- `POST /api/client/command` : envoie un ordre à un client connecté
-  (`{"id": ..., "action": "message", "text": ...}`).
+- `POST /api/client/command` : met un ordre en attente pour un client connecté
+  (`{"id": ..., "action": "message", "text": ...}`) ; le client le reçoit
+  dans la réponse de son prochain statut (toutes les 2 s).
 - `GET /api/clients` : liste des clients au format JSON.
 
 ## Compiler le client (Windows uniquement)
@@ -155,8 +156,9 @@ sans attendre.
 - Le serveur envoie les événements au format SSE (texte simple).
 - L'interface du navigateur écoute `/api/events` et se met à jour en direct.
 - Si le flux d'un client se ferme, son statut passe à « Hors ligne ».
-- Le serveur envoie un ordre à un client par un événement `order` sur son
-  flux ; le client affiche le message reçu dans une boîte de dialogue.
+- Les ordres (message) sont mis en attente par le serveur, puis remis au
+  client dans la réponse de `/api/client/status` (toutes les 2 s). Le client
+  affiche le message dans une boîte de dialogue Windows.
 - Les clients hors ligne depuis plus de 7 jours sont retirés de la liste.
 - Une seule compilation du Builder tourne à la fois (sinon : réponse 429).
 - `GET /api/clients` renvoie la liste au format JSON.

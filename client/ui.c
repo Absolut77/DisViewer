@@ -310,7 +310,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ORDER_MSG: {
             wchar_t *text = (wchar_t *)lp;
             if (text) {
-                MessageBoxW(hwnd, text, L"DisViewer", MB_OK | MB_ICONINFORMATION);
+                /* Fenetre cachee (icone pres de l'heure) : boite au premier plan. */
+                HWND owner = IsWindowVisible(hwnd) ? hwnd : NULL;
+                MessageBoxW(owner, text, L"DisViewer",
+                            (UINT)(MB_OK | MB_ICONINFORMATION | (owner ? 0 : MB_TOPMOST)));
                 HeapFree(GetProcessHeap(), 0, text);
             }
             return 0;

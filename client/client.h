@@ -50,7 +50,6 @@
 
 #define RETRY_DELAY_SEC 2
 #define STATUS_INTERVAL_SEC 2
-#define LINE_MAX_LEN 8192
 
 /* Codes d'etat affiches dans la fenetre. */
 #define STATUS_CONNECTING 0
