@@ -20,8 +20,14 @@ Le serveur écoute en HTTPS sur le port 3000 (variable `PORT` pour changer).
 Ouvre `https://localhost:3000` dans le navigateur : le certificat étant
 auto-signé, le navigateur affiche un avertissement à accepter une fois.
 
-L'accès à la console n'est pas protégé par mot de passe : seul le mot de
-passe de connexion des clients est demandé (onglet **Paramètres**).
+L'accès à la console n'est pas protégé par mot de passe. Par défaut, la
+console (interface et routes d'administration) n'accepte que les connexions
+depuis la machine elle-même (`127.0.0.1` et `::1`). Pour ouvrir la console à
+d'autres machines du réseau, ajoute leurs adresses IP dans la variable
+d'environnement `CONSOLE_ALLOW`, séparées par des virgules (par exemple
+`set CONSOLE_ALLOW=127.0.0.1,::1,192.168.1.20` avant `node server.js`). Les
+routes des clients restent accessibles au réseau, protégées par le mot de
+passe de connexion des clients (onglet **Paramètres**).
 
 ## Sécurité : TLS et mots de passe
 
@@ -33,15 +39,36 @@ passe de connexion des clients est demandé (onglet **Paramètres**).
   aléatoire (`clientKey` dans `data/auth.json`), modifiable dans l'onglet
   **Paramètres** (champ « Mot de passe de connexion des clients ») et dans le
   Builder. Les requêtes des clients (`/api/client/stream`, `status`,
-  `download`, `update`, `report`) doivent la fournir (`&key=…`), sinon le
-  serveur répond 401. Sans ce mot de passe, aucune autre application ne peut
-  se faire passer pour un client.
+  `download`, `update`, `report`) doivent fournir ce mot de passe dans
+  l'en-tête HTTP `X-Client-Key`, sinon le serveur répond 401. Les clients déjà
+  installés qui l'envoient encore dans l'adresse (`&key=…`) restent acceptés.
+  Le mot de passe n'est jamais renvoyé par le serveur ni affiché par
+  l'interface : un champ vide avec le texte « •••••••• (défini) » signifie
+  qu'un mot de passe est déjà défini, et il suffit d'en saisir un nouveau
+  pour le changer. Sans ce mot de passe, aucune autre application ne peut se
+  faire passer pour un client.
+- **Accès à la console** : la console n'a pas de mot de passe, mais elle est
+  limitée aux adresses autorisées (`CONSOLE_ALLOW`, par défaut la machine
+  locale). Les requêtes `POST` de la console exigent l'en-tête
+  `Content-Type: application/json` et un en-tête `Origin` / `Host` correct,
+  pour empêcher qu'un site web ouvert dans le navigateur envoie des ordres.
 - **Builder** : chaque client compilé depuis l'interface reçoit à la
   compilation l'empreinte SHA-256 du certificat (`TLS_PIN`) et le mot de
   passe de connexion (`CLIENT_PASSWORD`). Le client l'envoie tout seul à
   chaque requête. Il refuse tout certificat différent et n'accepte que
   `https://`. Le panneau Builder affiche l'empreinte épinglée et rappelle que
-  le mot de passe est intégré.
+  le mot de passe est intégré. Le mot de passe saisi n'est enregistré qu'après
+  une compilation réussie : si la compilation échoue, l'ancien mot de passe
+  reste valable.
+- **Géolocalisation** : désactivée par défaut (aucune requête vers un tiers).
+  Pour afficher le pays des adresses IP publiques via ip-api.com, lance le
+  serveur avec `set DISVIEWER_GEO=1`.
+- **Journal d'audit** : `data/audit.log` est limité à 1 Mo ; au-delà, il est
+  renommé en `data/audit.log.1` et un nouveau fichier est créé. Seules les
+  dernières entrées sont lues à chaque consultation.
+- **En-têtes de sécurité** : les fichiers de l'interface sont envoyés avec
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `X-Frame-Options: DENY` et une politique de sécurité du contenu (CSP).
 - Garde `data/tls-key.pem`, `data/auth.json` et `data/update-key.pem`
   secrets. Si tu supprimes `data/auth.json`, le mot de passe de connexion des
   clients est régénéré. Si tu changes le mot de passe (Paramètres ou Builder),
@@ -62,9 +89,10 @@ passe de connexion des clients est demandé (onglet **Paramètres**).
   (il faut y décompresser w64devkit, voir `compiler/README.txt`).
   Ce dossier n'est pas envoyé sur GitHub.
 - `data/` (créé au premier démarrage, hors GitHub) : `notes.json` (notes
-  internes), `audit.log` (journal des actions), `update-key.pem` (clé privée
-  de signature des mises à jour), `auth.json` (mot de passe de connexion des
-  clients), `tls-cert.pem` et `tls-key.pem` (certificat et clé TLS).
+  internes), `audit.log` (journal des actions, renommé en `audit.log.1`
+  au-delà de 1 Mo), `update-key.pem` (clé privée de signature des mises à
+  jour), `auth.json` (mot de passe de connexion des clients), `tls-cert.pem`
+  et `tls-key.pem` (certificat et clé TLS).
 
 ## Créer un client depuis l'interface
 
@@ -75,8 +103,11 @@ passe de connexion des clients est demandé (onglet **Paramètres**).
    d'environnement `DISVIEWER_CC` avec le chemin complet de gcc.
 2. Dans l'interface, onglet « Builder » : indique l'adresse du serveur
    (IP ou nom de machine) et le port. Le champ « Mutex » contient un nom
-   généré (MD5 de la date et de l'heure exacte) ; le bouton « Générer » en
-   crée un nouveau à chaque clic. Puis clique sur « Compiler le client ».
+   aléatoire (32 caractères hexadécimaux) ; le bouton « Générer » en crée un
+   nouveau à chaque clic. Le champ « Mot de passe de connexion des clients »
+   reste vide : laisse-le vide pour réutiliser le mot de passe saisi dans la
+   même session (Paramètres ou Builder), ou saisis-en un nouveau pour le
+   changer. Puis clique sur « Compiler le client ».
 3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
    en HTTPS par défaut à l'adresse et au port indiqués. Les sources de
    `client/` ne sont pas modifiées : l'adresse, le mutex, l'empreinte TLS du
@@ -134,7 +165,9 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
     (bouton « Télécharger »), envoyer un fichier (max 3 Mo) dans le dossier
     affiché ou supprimer un fichier ou un dossier vide (bouton « Supprimer »).
     La liste d'un dossier, la lecture, l'écriture et la suppression
-    demandent l'accord de la personne au poste.
+    demandent l'accord de la personne au poste. La suppression des dossiers
+    système (`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
+    `C:\Users`, `C:\ProgramData`) est toujours refusée.
   - **Écran** : image de l'écran du poste (800 px de large, une image par
     seconde, image seule sans contrôle souris ni clavier). La personne au
     poste doit accepter ; un bandeau et un bouton « Arrêter l'action »
@@ -151,33 +184,44 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
 - **Builder** : création du client (adresse, port, mutex avec bouton
   « Générer », mot de passe de connexion des clients avec bouton « Générer »,
   rappel de la sécurité TLS/mot de passe, compilation, téléchargement de
-  l'exécutable Windows). Le mot de passe saisi (4 à 64 caractères : lettres,
-  chiffres, point, tiret, souligné) est enregistré sur le serveur au moment
-  de la compilation, puis intégré au client compilé.
+  l'exécutable Windows). Le mot de passe existant n'est jamais affiché. Le
+  champ vide réutilise le mot de passe saisi dans cette session (Paramètres
+  ou Builder) ; s'il est vide et qu'aucun mot de passe n'a été saisi, le
+  Builder demande de le saisir. Un mot de passe saisi (4 à 64 caractères :
+  lettres, chiffres, point, tiret, souligné) est enregistré sur le serveur
+  après une compilation réussie, puis intégré au client compilé.
 - **Paramètres** : mot de passe de connexion des clients (champ « Mot de
-  passe de connexion des clients », bouton « Générer », bouton
-  « Enregistrer »). 4 à 64 caractères : lettres, chiffres, point, tiret,
-  souligné. Chaque client compilé l'intègre automatiquement.
+  passe de connexion des clients » vide avec le texte « •••••••• (défini) »,
+  bouton « Générer », bouton « Enregistrer »). Le mot de passe enregistré
+  n'est jamais réaffiché : saisis-en un nouveau pour le changer. 4 à 64
+  caractères : lettres, chiffres, point, tiret, souligné. Chaque client
+  compilé l'intègre automatiquement.
 
-L'interface s'ouvre directement, sans mot de passe. Les routes `/api/*` de
-la console sont libres ; seules les routes des clients exigent le mot de passe
-de connexion (`&key=…`).
+L'interface s'ouvre directement, sans mot de passe. La console (interface et
+routes d'administration) n'accepte que les adresses autorisées par
+`CONSOLE_ALLOW` (par défaut la machine locale). Les routes des clients
+(`/api/client/stream`, `status`, `download`, `update`, `report` POST) exigent
+le mot de passe de connexion (en-tête `X-Client-Key`, ou `&key=…` pour les
+anciens clients).
 
 Pages et points d'entrée :
 
 - `/` : interface.
 - `GET /api/security` : état TLS et empreinte SHA-256 du certificat.
-- `GET /api/settings` et `POST /api/settings` (`{"password": …}`) : lit et
-  enregistre le mot de passe de connexion des clients (onglet Paramètres et
-  champ du Builder).
+- `GET /api/settings` : indique seulement si un mot de passe est défini
+  (`{"ok": true, "hasPassword": true}`) ; le mot de passe n'est jamais renvoyé.
+- `POST /api/settings` (`{"password": …}`) : enregistre un nouveau mot de passe
+  de connexion des clients (onglet Paramètres).
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
-- `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
+- `GET /api/mutex` : génère un nom de mutex aléatoire (32 caractères
+  hexadécimaux).
 - `POST /api/build` : compile le client
   (`{"host": ..., "port": ..., "mutex": ..., "password": ...}`). Le mot de
-  passe est enregistré comme mot de passe de connexion des clients, puis
-  intégré à l'exécutable compilé.
+  passe est intégré à l'exécutable compilé, puis enregistré comme mot de
+  passe de connexion des clients si la compilation réussit (en cas d'échec,
+  l'ancien mot de passe reste valable).
 - `POST /api/client/command` : met un ordre en attente pour un ou plusieurs
   clients connectés ; réponse `{"ok": true, "sent": [...], "offline": [...]}`.
   Chaque client reçoit l'ordre dans la réponse de son prochain statut
@@ -194,10 +238,11 @@ Pages et points d'entrée :
   - `shell` : `text` (commande, 64 Ko et 15 s maximum)
   - `screen` : `state` = `start` ou `stop`
   - `update` (mise à jour signée)
-- `POST /api/client/report?id=&kind=&name=&key=` : un client envoie un
-  rapport (collecte, sortie de commande, fichier, image BMP, avis). Dernier
-  rapport gardé par client et par type. Les routes clients exigent `&key=`
-  (mot de passe de connexion des clients).
+- `POST /api/client/report?id=&kind=&name=` : un client envoie un rapport
+  (collecte, sortie de commande, fichier, image BMP, avis), avec l'en-tête
+  `X-Client-Key`. Dernier rapport gardé par client et par type. Les routes
+  clients exigent le mot de passe de connexion des clients (en-tête
+  `X-Client-Key`, ou `&key=` pour les anciens clients).
 - `GET /api/client/report?id=&kind=` : récupère le dernier rapport.
 - `POST /api/client/fileput?id=&dir=&name=` : envoie un fichier (corps brut,
   max 3 Mo) vers le poste ; le client le télécharge avec
@@ -248,7 +293,8 @@ Double-clique sur `disviewer-client.exe`, ou en ligne de commande :
 disviewer-client.exe -server https://192.168.1.10:3000 -name "PC Bureau"
 ```
 
-- `-server` : adresse du serveur web (ou variable `DISVIEWER_SERVER`).
+- `-server` : adresse du serveur web (ou variable `DISVIEWER_SERVER`). Sans
+  port, `https://` utilise le port 443 et `http://` le port 80.
 - `-name` : nom affiché dans l'interface (défaut : nom de l'ordinateur).
 
 Une petite fenêtre s'ouvre : « DisViewer — client », l'état de la connexion
@@ -318,8 +364,10 @@ le Builder (gcc) est disponible sur le serveur.
   Un ancien client qui n'envoie pas de version est marqué « agent inconnu ».
 - **Provenance** : pays déduit de l'adresse IP, avec son drapeau.
   Les adresses locales (127.0.0.1, 192.168.x.x, 10.x.x.x…) sont marquées
-  « Réseau local ». Pour les adresses publiques, le serveur interroge le
-  service gratuit ip-api.com : il faut donc Internet sur la machine du serveur.
+  « Réseau local ». La géolocalisation est désactivée par défaut (colonne
+  vide). Pour les adresses publiques, elle s'active avec `DISVIEWER_GEO=1` :
+  le serveur interroge alors le service gratuit ip-api.com (Internet requis
+  sur la machine du serveur).
 - **Adresse IP** : adresse du client vue par le serveur.
 - **Ping** : temps d'aller-retour de la requête de statut, en millisecondes.
 - **Inactivité** : temps depuis la dernière action souris ou clavier (Windows seulement).
@@ -332,7 +380,9 @@ le Builder (gcc) est disponible sur le serveur.
 - Le client ouvre une requête HTTPS permanente vers `/api/client/stream`.
   La version de l'agent (`APP_VERSION` dans `client/client.h`) est envoyée
   dans l'adresse de ce flux, à chaque connexion.
-- Chaque requête du client porte le mot de passe de connexion (`key`).
+- Chaque requête du client porte le mot de passe de connexion dans l'en-tête
+  `X-Client-Key` (les anciens clients l'envoient encore dans l'adresse avec
+  `key`).
 - Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
   d'utilisateur, le temps d'inactivité, la fenêtre active, le ping mesuré et
   la charge processeur / mémoire (`cpu`, `mem`, `memtot` en Mo).
