@@ -1399,23 +1399,41 @@ setInterval(() => {
   }
 }, 60 * 1000).unref();
 
+// En-tetes de securite des fichiers de l'interface.
+const STATIC_SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; " +
+    "base-uri 'none'; frame-ancestors 'none'",
+};
+
 function serveStatic(req, res, pathname) {
   const name = pathname === "/" ? "/index.html" : pathname;
   const filePath = path.normalize(path.join(PUBLIC_DIR, name));
   if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
-    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.writeHead(403, {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...STATIC_SECURITY_HEADERS,
+    });
     res.end("Interdit");
     return;
   }
   fs.readFile(filePath, (err, data) => {
     if (err) {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.writeHead(404, {
+        "Content-Type": "text/plain; charset=utf-8",
+        ...STATIC_SECURITY_HEADERS,
+      });
       res.end("Introuvable");
       return;
     }
     res.writeHead(200, {
       "Content-Type": MIME[path.extname(filePath)] || "application/octet-stream",
       "Cache-Control": "no-store",
+      ...STATIC_SECURITY_HEADERS,
     });
     res.end(data);
   });
