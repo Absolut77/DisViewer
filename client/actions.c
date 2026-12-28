@@ -30,6 +30,7 @@
 static LONG g_consent_files = 0;
 static LONG g_consent_shell = 0;
 static LONG g_consent_screen = 0;
+static LONG g_consent_manage = 0;
 
 static LONG g_screen_on = 0;
 static LONG g_shell_on = 0;
@@ -166,6 +167,7 @@ void actions_stop_all(void) {
     InterlockedExchange(&g_consent_files, 0);
     InterlockedExchange(&g_consent_shell, 0);
     InterlockedExchange(&g_consent_screen, 0);
+    InterlockedExchange(&g_consent_manage, 0);
     if (was_screen || was_shell) notify("Action arrêtée par la personne au poste.");
     refresh_active();
 }
@@ -177,11 +179,35 @@ void actions_reset_session(void) {
     InterlockedExchange(&g_consent_files, 0);
     InterlockedExchange(&g_consent_shell, 0);
     InterlockedExchange(&g_consent_screen, 0);
+    InterlockedExchange(&g_consent_manage, 0);
     if (was_screen) notify("Partage d'écran arrêté : nouvelle session.");
     refresh_active();
 }
 
 /* -------------------------- Outils JSON -------------------------- */
+
+/* Extrait un entier de l'objet JSON [start, end]. */
+static long json_get_int(const char *start, const char *end, const char *key, long fallback) {
+    char pattern[64];
+    size_t plen;
+    const char *p;
+    long v = 0;
+    int any = 0;
+
+    if (!start || !end || end <= start) return fallback;
+    snprintf(pattern, sizeof pattern, "\"%s\":", key);
+    plen = strlen(pattern);
+    p = strstr(start, pattern);
+    if (!p || p + plen > end) return fallback;
+    p += plen;
+    while (p < end && *p == ' ') p++;
+    while (p < end && *p >= '0' && *p <= '9') {
+        if (v < 100000000L) v = v * 10 + (*p - '0');
+        any = 1;
+        p++;
+    }
+    return any ? v : fallback;
+}
 
 /* Extrait une chaine de l'objet JSON [start, end]. */
 static int json_get(const char *start, const char *end, const char *key, char *out, size_t outlen) {
@@ -808,6 +834,161 @@ static void handle_fileput(const char *path, const char *token) {
     else notify("Écriture incomplète : %s", path);
 }
 
+/* --------------------- Gestion du poste -------------------------- */
+
+/* Accord commun pour les actions de gestion (processus, service, fichier,
+ * demarrage). Visible, journalise, redemande a chaque session. */
+static int consent_manage(void) {
+    return consent_for(&g_consent_manage, "Gestion du poste",
+                       "DisViewer demande l'autorisation de gérer cet ordinateur : arrêter un processus, "
+                       "démarrer ou arrêter un service, supprimer un fichier ou une entrée de démarrage.\n\n"
+                       "Accepter pour cette session ?\n\n"
+                       "Chaque action est enregistrée dans le journal. Vous pouvez tout arrêter avec le "
+                       "bouton « Arrêter l'action » ou « Quitter et fermer ».");
+}
+
+static void handle_kill(unsigned long pid) {
+    HANDLE h;
+
+    if (pid == 0) return;
+    if (!consent_manage()) return;
+    h = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    if (!h) {
+        notify("Processus impossible à terminer : PID %lu (accès refusé).", pid);
+        return;
+    }
+    if (TerminateProcess(h, 1)) {
+        journal("Processus terminé : PID %lu", pid);
+        notify("Processus terminé : PID %lu.", pid);
+    } else {
+        notify("Processus impossible à terminer : PID %lu.", pid);
+    }
+    CloseHandle(h);
+}
+
+static void handle_service(const char *name, const char *op) {
+    SC_HANDLE scm, svc;
+    wchar_t wname[256];
+    int start;
+
+    if (!name || !*name || !op || !*op) return;
+    start = strcmp(op, "start") == 0;
+    if (!start && strcmp(op, "stop") != 0) return;
+    if (!consent_manage()) return;
+    to_wide(name, wname, 256);
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!scm) {
+        notify("Service impossible à modifier : accès refusé au gestionnaire de services.");
+        return;
+    }
+    svc = OpenServiceW(scm, wname, start ? SERVICE_START : SERVICE_STOP);
+    if (!svc) {
+        notify("Service introuvable ou accès refusé : %s", name);
+        CloseServiceHandle(scm);
+        return;
+    }
+    if (start) {
+        if (StartServiceW(svc, 0, NULL)) {
+            journal("Service démarré : %s", name);
+            notify("Service démarré : %s.", name);
+        } else if (GetLastError() == ERROR_SERVICE_ALREADY_RUNNING) {
+            notify("Service déjà démarré : %s.", name);
+        } else {
+            notify("Service impossible à démarrer : %s (accès refusé ?).", name);
+        }
+    } else {
+        SERVICE_STATUS st;
+        if (ControlService(svc, SERVICE_CONTROL_STOP, &st)) {
+            journal("Service stoppé : %s", name);
+            notify("Service stoppé : %s.", name);
+        } else if (GetLastError() == ERROR_SERVICE_NOT_ACTIVE) {
+            notify("Service déjà stoppé : %s.", name);
+        } else {
+            notify("Service impossible à arrêter : %s (accès refusé ?).", name);
+        }
+    }
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+}
+
+static void handle_filedel(const char *path) {
+    wchar_t wpath[1024];
+    DWORD attr;
+    size_t len;
+
+    if (!path || !*path) return;
+    len = strlen(path);
+    /* Pas de racine de disque, pas de joker. */
+    if (len < 4 || strchr(path, '*') || strchr(path, '?')) {
+        notify("Suppression refusée : chemin invalide.");
+        return;
+    }
+    if (!consent_manage()) return;
+    to_wide(path, wpath, 1024);
+    attr = GetFileAttributesW(wpath);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        notify("Suppression impossible : introuvable (%s).", path);
+        return;
+    }
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) {
+        if (RemoveDirectoryW(wpath)) {
+            journal("Dossier supprimé : %s", path);
+            notify("Dossier supprimé : %s.", path);
+        } else {
+            notify("Suppression impossible : dossier non vide ou accès refusé (%s).", path);
+        }
+    } else {
+        if (DeleteFileW(wpath)) {
+            journal("Fichier supprimé : %s", path);
+            notify("Fichier supprimé : %s.", path);
+        } else {
+            notify("Suppression impossible : accès refusé (%s).", path);
+        }
+    }
+}
+
+static void handle_startupdel(const char *scope, const char *name, const char *path) {
+    if (!scope || !*scope || !name || !*name) return;
+    if (!consent_manage()) return;
+    if (strcmp(scope, "HKCU") == 0 || strcmp(scope, "HKLM") == 0 || strcmp(scope, "HKLM 32 bits") == 0) {
+        HKEY root = strcmp(scope, "HKCU") == 0 ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE;
+        REGSAM flags = strcmp(scope, "HKLM 32 bits") == 0 ? 0 : KEY_WOW64_64KEY;
+        HKEY key;
+        wchar_t wname[512];
+
+        to_wide(name, wname, 512);
+        if (RegOpenKeyExW(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+                          KEY_SET_VALUE | flags, &key) != ERROR_SUCCESS) {
+            notify("Démarrage : accès refusé à la base de registre.");
+            return;
+        }
+        if (RegDeleteValueW(key, wname) == ERROR_SUCCESS) {
+            journal("Entrée de démarrage supprimée : %s (%s)", scope, name);
+            notify("Entrée de démarrage supprimée : %s.", name);
+        } else {
+            notify("Démarrage : suppression impossible ou entrée introuvable (%s).", name);
+        }
+        RegCloseKey(key);
+        return;
+    }
+    if (strcmp(scope, "Dossier utilisateur") == 0 || strcmp(scope, "Dossier commun") == 0) {
+        wchar_t wpath[1024];
+        if (!path || !*path) {
+            notify("Démarrage : chemin manquant.");
+            return;
+        }
+        to_wide(path, wpath, 1024);
+        if (DeleteFileW(wpath)) {
+            journal("Entrée de démarrage supprimée : %s (%s)", scope, path);
+            notify("Entrée de démarrage supprimée : %s.", name);
+        } else {
+            notify("Démarrage : suppression impossible ou fichier introuvable (%s).", name);
+        }
+        return;
+    }
+    notify("Démarrage : portée inconnue.");
+}
+
 /* -------------------------- Terminal ----------------------------- */
 
 typedef struct {
@@ -1234,15 +1415,19 @@ static void handle_update(void) {
 /* ------------------------ Ordres recus --------------------------- */
 
 static void handle_order(const char *start, const char *end) {
-    char action[32], kind[32], path[520], text[520], name[80], state[16];
+    char action[32], kind[32], path[520], text[520], name[300], state[16], op[16], scope[48];
+    long pid;
 
     if (!json_get(start, end, "action", action, sizeof action)) return;
-    kind[0] = path[0] = text[0] = name[0] = state[0] = 0;
+    kind[0] = path[0] = text[0] = name[0] = state[0] = op[0] = scope[0] = 0;
     json_get(start, end, "kind", kind, sizeof kind);
     json_get(start, end, "path", path, sizeof path);
     json_get(start, end, "text", text, sizeof text);
     json_get(start, end, "name", name, sizeof name);
     json_get(start, end, "state", state, sizeof state);
+    json_get(start, end, "op", op, sizeof op);
+    json_get(start, end, "scope", scope, sizeof scope);
+    pid = json_get_int(start, end, "pid", -1);
 
     if (strcmp(action, "message") == 0) {
         if (text[0]) ui_show_message(text);
@@ -1273,6 +1458,14 @@ static void handle_order(const char *start, const char *end) {
     } else if (strcmp(action, "reconnect") == 0) {
         journal("Reconnexion demandée par l'administrateur.");
         net_reconnect_now();
+    } else if (strcmp(action, "kill") == 0) {
+        if (pid > 0) handle_kill((unsigned long)pid);
+    } else if (strcmp(action, "svc") == 0) {
+        handle_service(name, op);
+    } else if (strcmp(action, "filedel") == 0) {
+        handle_filedel(path);
+    } else if (strcmp(action, "startupdel") == 0) {
+        handle_startupdel(scope, name, path);
     } else if (strcmp(action, "fileget") == 0) {
         handle_fileget(path);
     } else if (strcmp(action, "fileput") == 0) {

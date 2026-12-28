@@ -92,13 +92,17 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
     courbe des 60 derniers relevés, un point toutes les 2 s) et infos du
     poste (version de Windows, processeur, cœurs, mémoire, IP locale, MAC,
     démarré depuis, résolution, domaine, disques).
-  - **Processus**, **Services**, **Démarrage**, **Réseau** : listes en
-    lecture seule, avec un bouton « Actualiser ». Réseau = connexions TCP et
-    UDP (IPv4) avec le processus propriétaire. Démarrage = clés Run du
-    registre et dossiers Démarrage.
+  - **Processus**, **Services**, **Démarrage**, **Réseau** : listes avec un
+    bouton « Actualiser ». Réseau = connexions TCP et UDP (IPv4) avec le
+    processus propriétaire (lecture seule). Processus : bouton « Terminer »
+    pour arrêter un processus. Services : boutons « Démarrer » / « Arrêter ».
+    Démarrage = clés Run du registre et dossiers Démarrage, avec un bouton
+    « Supprimer » par entrée. Chaque modification demande l'accord de la
+    personne au poste.
   - **Fichiers** : parcourir un dossier du poste, télécharger un fichier
-    (bouton « Télécharger ») ou envoyer un fichier (max 3 Mo) dans le
-    dossier affiché. La liste d'un dossier, la lecture et l'écriture
+    (bouton « Télécharger »), envoyer un fichier (max 3 Mo) dans le dossier
+    affiché ou supprimer un fichier ou un dossier vide (bouton « Supprimer »).
+    La liste d'un dossier, la lecture, l'écriture et la suppression
     demandent l'accord de la personne au poste.
   - **Écran** : image de l'écran du poste (800 px de large, une image par
     seconde, image seule sans contrôle souris ni clavier). La personne au
@@ -133,6 +137,10 @@ Pages et points d'entrée :
     (`path` pour `files`)
   - `reconnect`
   - `fileget` : `path` (lecture d'un fichier sur le poste, max 3 Mo)
+  - `filedel` : `path` (supprime un fichier ou un dossier vide)
+  - `kill` : `pid` (arrête un processus)
+  - `svc` : `name` (nom du service), `op` = `start` ou `stop`
+  - `startupdel` : `scope`, `name`, `path` (retire une entrée de démarrage)
   - `shell` : `text` (commande, 64 Ko et 15 s maximum)
   - `screen` : `state` = `start` ou `stop`
   - `update` (mise à jour signée)
@@ -206,8 +214,9 @@ sans attendre.
 ## Accord de la personne au poste et journal
 
 Les actions sensibles demandent l'accord de la personne devant l'ordinateur :
-lecture ou écriture de fichiers, commandes à distance, partage d'écran et
-mise à jour. L'accord est demandé par une boîte de dialogue Windows au premier
+liste, lecture, écriture ou suppression de fichiers, arrêt d'un processus,
+démarrage ou arrêt d'un service, suppression d'une entrée de démarrage,
+commandes à distance, partage d'écran et mise à jour. L'accord est demandé par une boîte de dialogue Windows au premier
 plan, avec « Non » par défaut. Il est redemandé à chaque nouvelle session
 (reconnexion ou redémarrage du client) et reste valable pour la session en
 cours. Un refus est envoyé au journal et l'action n'est pas faite.

@@ -688,6 +688,39 @@ function buildOrder(action, body) {
     }
     return { value: { action: "collect", kind }, label: "collect." + kind, detail: kind };
   }
+  if (action === "kill") {
+    const pid = Number(body.pid);
+    if (!Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff) {
+      return { error: "Processus invalide." };
+    }
+    return { value: { action: "kill", pid }, label: "kill", detail: `PID ${pid}` };
+  }
+  if (action === "svc") {
+    const name = cleanText(body.name, "", 256);
+    const op = body.op === "stop" ? "stop" : body.op === "start" ? "start" : "";
+    if (!name || !op) return { error: "Service invalide." };
+    return {
+      value: { action: "svc", name, op },
+      label: "svc",
+      detail: `${op === "stop" ? "arrêt" : "démarrage"} ${name}`,
+    };
+  }
+  if (action === "filedel") {
+    const filePath = cleanText(body.path, "", 400);
+    if (!filePath) return { error: "Chemin manquant." };
+    return { value: { action: "filedel", path: filePath }, label: "filedel", detail: filePath };
+  }
+  if (action === "startupdel") {
+    const scope = cleanText(body.scope, "", 40);
+    const name = cleanText(body.name, "", 256);
+    const filePath = cleanText(body.path, "", 400);
+    if (!scope || !name || !filePath) return { error: "Entrée de démarrage invalide." };
+    return {
+      value: { action: "startupdel", scope, name, path: filePath },
+      label: "startupdel",
+      detail: name,
+    };
+  }
   if (action === "reconnect") {
     return { value: { action: "reconnect" }, label: "reconnect", detail: "" };
   }

@@ -517,6 +517,10 @@ const AUDIT_LABELS = {
   reconnect: "Reconnexion",
   fileget: "Lecture fichier",
   fileput: "Envoi fichier",
+  filedel: "Suppression fichier",
+  kill: "Arrêt processus",
+  svc: "Service",
+  startupdel: "Démarrage retiré",
   shell: "Commande",
   screen: "Écran",
   update: "Mise à jour",
@@ -1191,7 +1195,18 @@ async function loadProcs(win) {
     }
   }
   rows.sort((a, b) => a[1].localeCompare(b[1]) || Number(a[0]) - Number(b[0]));
-  fillRows(win.refs.tbProcs, rows, 2, "Aucune donnée reçue pour l’instant.");
+  const out = rows.map(([pid, procName]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mini-btn danger";
+    btn.textContent = "Terminer";
+    btn.addEventListener("click", () => {
+      if (!window.confirm(`Terminer le processus « ${procName} » (PID ${pid}) ?`)) return;
+      sendOrder(win, { action: "kill", pid: Number(pid) }, win.refs.fbProcs, "Demande envoyée…");
+    });
+    return [pid, procName, btn];
+  });
+  fillRows(win.refs.tbProcs, out, 3, "Aucune donnée reçue pour l’instant.");
 }
 
 async function loadSvc(win) {
@@ -1205,11 +1220,30 @@ async function loadSvc(win) {
       const wrap = document.createElement("div");
       wrap.append(el("span", p[1]));
       wrap.append(el("span", p[2], "sub"));
-      rows.push([p[0], wrap]);
+      rows.push({ state: p[0], display: p[1], name: p[2], wrap });
     }
   }
-  rows.sort((a, b) => a[1].textContent.localeCompare(b[1].textContent));
-  fillRows(win.refs.tbSvc, rows, 2, "Aucune donnée reçue pour l’instant.");
+  rows.sort((a, b) => a.display.localeCompare(b.display));
+  const out = rows.map((row) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const running = row.state === "En cours";
+    const stopped = row.state === "Arrêté";
+    btn.textContent = running ? "Arrêter" : stopped ? "Démarrer" : "—";
+    if (running || stopped) {
+      btn.className = running ? "mini-btn danger" : "mini-btn";
+      const op = running ? "stop" : "start";
+      btn.addEventListener("click", () => {
+        if (!window.confirm(`${running ? "Arrêter" : "Démarrer"} le service « ${row.display} » ?`)) return;
+        sendOrder(win, { action: "svc", name: row.name, op }, win.refs.fbSvc, "Demande envoyée…");
+      });
+    } else {
+      btn.className = "mini-btn";
+      btn.disabled = true;
+    }
+    return [row.state, row.wrap, btn];
+  });
+  fillRows(win.refs.tbSvc, out, 3, "Aucune donnée reçue pour l’instant.");
 }
 
 async function loadStartup(win) {
@@ -1223,7 +1257,18 @@ async function loadStartup(win) {
       rows.push([p[0], p[1], p[2]]);
     }
   }
-  fillRows(win.refs.tbStartup, rows, 3, "Aucun programme trouvé ou aucune donnée reçue.");
+  const out = rows.map(([scope, name, command]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mini-btn danger";
+    btn.textContent = "Supprimer";
+    btn.addEventListener("click", () => {
+      if (!window.confirm(`Supprimer l’entrée de démarrage « ${name} » ?`)) return;
+      sendOrder(win, { action: "startupdel", scope, name, path: command }, win.refs.fbStartup, "Demande envoyée…");
+    });
+    return [scope, name, command, btn];
+  });
+  fillRows(win.refs.tbStartup, out, 4, "Aucun programme trouvé ou aucune donnée reçue.");
 }
 
 async function loadNet(win) {
@@ -1288,6 +1333,17 @@ function renderFiles(win) {
   const r = win.refs;
   const rows = [];
   const root = /^[A-Za-z]:\\?$/.test(win.filesPath);
+  const delButton = (fullPath, label) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mini-btn danger";
+    b.textContent = "Supprimer";
+    b.addEventListener("click", () => {
+      if (!window.confirm(`Supprimer « ${label} » ?`)) return;
+      sendOrder(win, { action: "filedel", path: fullPath }, r.fbFiles, "Demande envoyée…");
+    });
+    return b;
+  };
   if (!root && win.filesPath) {
     const up = document.createElement("button");
     up.type = "button";
@@ -1305,17 +1361,18 @@ function renderFiles(win) {
       rows.push([entry.text, "", "", ""]);
       continue;
     }
+    const fullPath = joinPath(win.filesPath, entry.name);
     if (entry.type === "d") {
       const link = document.createElement("button");
       link.type = "button";
       link.className = "link-btn";
       link.textContent = entry.name;
       link.addEventListener("click", () => {
-        win.filesPath = joinPath(win.filesPath, entry.name);
+        win.filesPath = fullPath;
         r["files-path"].value = win.filesPath;
         openFolder(win);
       });
-      rows.push([link, "Dossier", "", ""]);
+      rows.push([link, "Dossier", "", delButton(fullPath, entry.name)]);
     } else {
       const dl = document.createElement("button");
       dl.type = "button";
@@ -1324,12 +1381,15 @@ function renderFiles(win) {
       dl.addEventListener("click", () => {
         sendOrder(
           win,
-          { action: "fileget", path: joinPath(win.filesPath, entry.name) },
+          { action: "fileget", path: fullPath },
           r.fbFiles,
           "Téléchargement demandé. La personne au poste doit accepter…"
         );
       });
-      rows.push([entry.name, formatSize(entry.size), entry.date || "—", dl]);
+      const actions = document.createElement("span");
+      actions.className = "file-actions";
+      actions.append(dl, delButton(fullPath, entry.name));
+      rows.push([entry.name, formatSize(entry.size), entry.date || "—", actions]);
     }
   }
   fillRows(r.tbFiles, rows, 4, "Dossier vide ou aucune donnée reçue.");
@@ -1564,6 +1624,20 @@ async function handleNotice(win) {
   if (/fichier|dossier|lecture|écriture/i.test(text)) {
     clearTimeout(win.timers.files);
     if (bad) setFb(r.fbFiles, text, "err");
+  }
+  if (bad) {
+    if (win.pane === "processus") setFb(r.fbProcs, text, "err");
+    else if (win.pane === "services") setFb(r.fbSvc, text, "err");
+    else if (win.pane === "demarrage") setFb(r.fbStartup, text, "err");
+  }
+  if (win.pane === "processus" && /processus/i.test(text)) {
+    requestCollect(win, "procs", r.fbProcs);
+  } else if (win.pane === "services" && /service/i.test(text)) {
+    requestCollect(win, "svc", r.fbSvc);
+  } else if (win.pane === "demarrage" && /démarrage/i.test(text)) {
+    requestCollect(win, "startup", r.fbStartup);
+  } else if (win.pane === "fichiers" && /fichier|dossier/i.test(text) && /supprim/i.test(text) && !bad) {
+    openFolder(win);
   }
 }
 

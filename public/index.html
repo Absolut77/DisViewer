@@ -309,14 +309,16 @@
 
               <section class="pane" data-pane="processus">
                 <div class="pane-bar">
-                  <span class="modal-hint inline">Lecture seule. Liste des processus en cours.</span>
+                  <span class="modal-hint inline">
+                    Liste des processus en cours. « Terminer » arrête un processus après accord de la personne au poste.
+                  </span>
                   <button type="button" class="ghost-btn" data-collect="procs" data-fb="fbProcs">Actualiser</button>
                 </div>
                 <p class="modal-feedback" data-role="fbProcs"></p>
                 <div class="table-scroll">
                   <table class="list-table">
                     <thead>
-                      <tr><th>PID</th><th>Processus</th></tr>
+                      <tr><th>PID</th><th>Processus</th><th></th></tr>
                     </thead>
                     <tbody data-role="tbProcs"></tbody>
                   </table>
@@ -325,14 +327,16 @@
 
               <section class="pane" data-pane="services">
                 <div class="pane-bar">
-                  <span class="modal-hint inline">Lecture seule. Services Windows et leur état.</span>
+                  <span class="modal-hint inline">
+                    Services Windows et leur état. Démarrer ou arrêter un service demande l’accord de la personne au poste.
+                  </span>
                   <button type="button" class="ghost-btn" data-collect="svc" data-fb="fbSvc">Actualiser</button>
                 </div>
                 <p class="modal-feedback" data-role="fbSvc"></p>
                 <div class="table-scroll">
                   <table class="list-table">
                     <thead>
-                      <tr><th>Service</th><th>État</th></tr>
+                      <tr><th>Service</th><th>État</th><th></th></tr>
                     </thead>
                     <tbody data-role="tbSvc"></tbody>
                   </table>
@@ -342,7 +346,7 @@
               <section class="pane" data-pane="demarrage">
                 <div class="pane-bar">
                   <span class="modal-hint inline">
-                    Lecture seule. Clés Run du registre et dossiers Démarrage.
+                    Clés Run du registre et dossiers Démarrage. Supprimer une entrée demande l’accord de la personne au poste.
                   </span>
                   <button type="button" class="ghost-btn" data-collect="startup" data-fb="fbStartup">
                     Actualiser
@@ -352,7 +356,7 @@
                 <div class="table-scroll">
                   <table class="list-table">
                     <thead>
-                      <tr><th>Portée</th><th>Nom</th><th>Commande</th></tr>
+                      <tr><th>Portée</th><th>Nom</th><th>Commande</th><th></th></tr>
                     </thead>
                     <tbody data-role="tbStartup"></tbody>
                   </table>
@@ -404,7 +408,7 @@
                   </table>
                 </div>
                 <p class="modal-hint" style="margin-top: 0.4rem">
-                  La lecture et l’écriture demandent l’accord de la personne au poste. Fichiers limités à 3 Mo.
+                  La liste d’un dossier, la lecture, l’écriture et la suppression demandent l’accord de la personne au poste. Fichiers limités à 3 Mo.
                 </p>
               </section>
 

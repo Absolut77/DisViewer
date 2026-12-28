@@ -1405,9 +1405,32 @@ body.modal-open {
   padding: 1px 7px;
 }
 
-.mini-btn:hover {
+.mini-btn:hover:not(:disabled) {
   border-color: #3c7fb1;
   background: linear-gradient(180deg, #f6fbff 0%, #ddeefc 48%, #c9e2f8 52%, #e3f1fd 100%);
+}
+
+.mini-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mini-btn.danger {
+  border-color: #b98a8a;
+  background: linear-gradient(180deg, #fffafa 0%, #f5e3e3 46%, #eccfcf 52%, #faeeee 100%);
+  color: #7a1c1c;
+}
+
+.mini-btn.danger:hover:not(:disabled) {
+  border-color: #a33a3a;
+  background: linear-gradient(180deg, #fff5f5 0%, #f4d9d9 48%, #e9c2c2 52%, #fbe6e6 100%);
+}
+
+.file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .monitor {
