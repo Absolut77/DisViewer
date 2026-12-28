@@ -278,6 +278,11 @@ function clientKeyOk(req, params) {
   return crypto.timingSafeEqual(a, b);
 }
 
+// Taille maximale du journal d'audit avant rotation (1 Mo).
+const AUDIT_MAX_BYTES = 1024 * 1024;
+// Taille lue a chaque bloc en remontant depuis la fin du journal.
+const AUDIT_TAIL_CHUNK = 64 * 1024;
+
 function addAudit(id, action, detail, result) {
   const entry = {
     time: new Date().toISOString(),
@@ -287,28 +292,84 @@ function addAudit(id, action, detail, result) {
     result: String(result || "").slice(0, 60),
   };
   try {
+    // Rotation : le fichier courant est renvoye en .1 au-dela de 1 Mo.
+    try {
+      if (fs.statSync(AUDIT_FILE).size >= AUDIT_MAX_BYTES) {
+        try {
+          fs.unlinkSync(AUDIT_FILE + ".1");
+        } catch {
+          /* pas d'ancien fichier */
+        }
+        fs.renameSync(AUDIT_FILE, AUDIT_FILE + ".1");
+      }
+    } catch {
+      /* journal absent */
+    }
     fs.appendFileSync(AUDIT_FILE, JSON.stringify(entry) + "\n");
   } catch {
     /* disque indisponible : le journal serveur est ignore */
   }
 }
 
-function readAudit(id) {
+function parseAuditLine(text, id, out) {
+  const line = text.trim();
+  if (!line) return;
   try {
-    const lines = fs.readFileSync(AUDIT_FILE, "utf8").trim().split("\n");
-    const out = [];
-    for (let i = lines.length - 1; i >= 0 && out.length < 60; i--) {
-      try {
-        const entry = JSON.parse(lines[i]);
-        if (entry && entry.id === id) out.push(entry);
-      } catch {
-        /* ligne abimee */
-      }
-    }
-    return out;
+    const entry = JSON.parse(line);
+    if (entry && entry.id === id) out.push(entry);
+  } catch {
+    /* ligne abimee */
+  }
+}
+
+// Lit les 60 dernieres entrees de l'id sans charger tout le fichier :
+// remonte par blocs depuis la fin du journal.
+function readAudit(id) {
+  let fd;
+  try {
+    fd = fs.openSync(AUDIT_FILE, "r");
   } catch {
     return [];
   }
+  const out = [];
+  try {
+    let pos = fs.fstatSync(fd).size;
+    let tail = ""; // debut d'une ligne dont la fin etait dans le bloc plus recent
+    while (pos > 0 && out.length < 60) {
+      const len = Math.min(AUDIT_TAIL_CHUNK, pos);
+      pos -= len;
+      const chunk = Buffer.alloc(len);
+      let got = 0;
+      while (got < len) {
+        const n = fs.readSync(fd, chunk, got, len - got, pos + got);
+        if (n <= 0) break;
+        got += n;
+      }
+      const parts = chunk.subarray(0, got).toString("utf8").split("\n");
+      // Derniere ligne du bloc : elle peut se terminer dans le bloc suivant.
+      parseAuditLine(parts.pop() + tail, id, out);
+      // Lignes completes du bloc, de la plus recente a la plus ancienne.
+      for (let i = parts.length - 1; i >= 1 && out.length < 60; i--) {
+        parseAuditLine(parts[i], id, out);
+      }
+      // Debut du bloc : debut (partiel) d'une ligne qui continue dans le
+      // bloc precedent, ou ligne complete si on a atteint le debut du fichier.
+      tail = parts[0] || "";
+      if (pos === 0 && tail) {
+        parseAuditLine(tail, id, out);
+        tail = "";
+      }
+    }
+  } catch {
+    /* lecture impossible */
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* deja ferme */
+    }
+  }
+  return out;
 }
 
 function queueOrder(id, order) {
