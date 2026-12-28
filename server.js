@@ -1395,7 +1395,8 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
   // ---- Parametres serveur (mot de passe de connexion des clients) ----
   if (pathname === "/api/settings") {
     if (req.method === "GET") {
-      return sendJson(res, 200, { ok: true, password: CLIENT_KEY });
+      // Le mot de passe n'est jamais renvoye au navigateur.
+      return sendJson(res, 200, { ok: true, hasPassword: true });
     }
     if (req.method === "POST") {
       return readJsonBody(req, 2048, (err, body) => {
@@ -1404,7 +1405,7 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
         if (result.error) return sendJson(res, 400, { ok: false, error: result.error });
         addAudit("server", "settings", "mot de passe de connexion des clients modifié", "ok");
         console.log("Mot de passe de connexion des clients modifié.");
-        sendJson(res, 200, { ok: true, password: result.password });
+        sendJson(res, 200, { ok: true, hasPassword: true });
       });
     }
     return methodNotAllowed(res);
