@@ -40,7 +40,7 @@ static int parse_server_url(const char *url, char *host, size_t hostlen, int *po
         if (!parse_port(colon + 1, (size_t)(end - colon - 1), port)) return 0;
     } else {
         hl = (size_t)(end - p);
-        *port = 80;
+        *port = *tls ? 443 : 80;
     }
     if (hl == 0 || hl >= hostlen) return 0;
     memcpy(host, p, hl);
