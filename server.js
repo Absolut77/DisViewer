@@ -266,8 +266,10 @@ function setClientPassword(raw) {
   return { password: pwd };
 }
 
-function clientKeyOk(params) {
-  const key = (params && params.get("key")) || "";
+function clientKeyOk(req, params) {
+  // En-tete prioritaire (nouveaux clients) ; &key= accepte pour les anciens.
+  const header = req && req.headers ? req.headers["x-client-key"] : "";
+  const key = (typeof header === "string" && header) || (params && params.get("key")) || "";
   if (!key) return false;
   // Empreintes SHA-256 : toujours 32 octets, donc pas d'exception de taille
   // si la cle recue contient des caracteres non ASCII.
@@ -1374,7 +1376,7 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
   // ---- Routes des clients : mot de passe de connexion obligatoire ----
   // ---- Console (sans mot de passe) : reservee aux adresses autorisees ----
   if (isClientRoute(pathname, req.method)) {
-    if (!clientKeyOk(url.searchParams)) {
+    if (!clientKeyOk(req, url.searchParams)) {
       return requireAuth(res, "Mot de passe client invalide.");
     }
   } else if (!consoleAllowed(req)) {
