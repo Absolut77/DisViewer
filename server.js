@@ -837,7 +837,7 @@ function readJsonBody(req, limit, callback) {
 }
 
 // Fichier d'en-tete passe au compilateur : adresse, mutex et cle publique.
-function writeBuildConfig(file, serverUrl, mutex) {
+function writeBuildConfig(file, serverUrl, mutex, clientPwd) {
   fs.writeFileSync(
     file,
     `#define DEFAULT_SERVER "${serverUrl}"\n` +
@@ -845,7 +845,7 @@ function writeBuildConfig(file, serverUrl, mutex) {
       `#define UPDATE_N "${UPDATE_N}"\n` +
       `#define UPDATE_E "${UPDATE_E}"\n` +
       `#define TLS_PIN "${tlsFingerprint}"\n` +
-      `#define CLIENT_PASSWORD "${CLIENT_KEY}"\n`,
+      `#define CLIENT_PASSWORD "${clientPwd}"\n`,
     "utf8"
   );
 }
@@ -882,14 +882,17 @@ function handleBuild(req, res) {
     const mutexCheck = validateMutex(body.mutex);
     if (mutexCheck.error) return sendJson(res, 400, { ok: false, error: mutexCheck.error });
 
-    // Mot de passe de connexion des clients : enregistre si besoin, integre au client compile.
-    const beforeKey = CLIENT_KEY;
-    const pwdCheck = setClientPassword(body.password);
-    if (pwdCheck.error) return sendJson(res, 400, { ok: false, error: pwdCheck.error });
-    if (pwdCheck.password !== beforeKey) {
-      addAudit("server", "settings", "mot de passe de connexion des clients modifié", "ok");
-      console.log("Mot de passe de connexion des clients modifié.");
+    // Mot de passe de connexion des clients : valide maintenant, mais
+    // enregistre seulement si la compilation reussit (l'ancien reste valable
+    // en cas d'echec).
+    const newPwd = typeof body.password === "string" ? body.password.trim() : "";
+    if (!CLIENT_PASSWORD_RE.test(newPwd)) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: "Mot de passe : 4 à 64 caractères (lettres, chiffres, . _ -).",
+      });
     }
+    const passwordChanged = newPwd !== CLIENT_KEY;
 
     const gcc = findCompiler();
     if (!gcc) {
@@ -917,7 +920,7 @@ function handleBuild(req, res) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-build-"));
     const cfgPath = path.join(dir, "build_config.h");
     const outPath = path.join(dir, "disviewer-client.exe");
-    writeBuildConfig(cfgPath, target.url, mutexCheck.mutex);
+    writeBuildConfig(cfgPath, target.url, mutexCheck.mutex, newPwd);
     const args = compileArgs(cfgPath, outPath);
 
     execFile(gcc, args, { timeout: BUILD_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
@@ -932,6 +935,14 @@ function handleBuild(req, res) {
             error: "La compilation a échoué." + (detail ? `\n${detail}` : ""),
           });
         } else {
+          if (passwordChanged) {
+            const saved = setClientPassword(newPwd);
+            if (saved.error) {
+              return sendJson(res, 500, { ok: false, error: saved.error });
+            }
+            addAudit("server", "settings", "mot de passe de connexion des clients modifié", "ok");
+            console.log("Mot de passe de connexion des clients modifié.");
+          }
           const data = fs.readFileSync(outPath);
           console.log(`Client compilé pour ${target.url}, mutex ${mutexCheck.mutex} (${data.length} octets)`);
           res.writeHead(200, {
@@ -1283,7 +1294,7 @@ function handleClientUpdate(req, res, params) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "disviewer-update-"));
   const cfgPath = path.join(dir, "build_config.h");
   const outPath = path.join(dir, "disviewer-client.exe");
-  writeBuildConfig(cfgPath, target.url, mutexCheck.mutex);
+  writeBuildConfig(cfgPath, target.url, mutexCheck.mutex, CLIENT_KEY);
 
   execFile(gcc, compileArgs(cfgPath, outPath), { timeout: BUILD_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
     try {
