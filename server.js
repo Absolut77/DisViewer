@@ -267,9 +267,13 @@ function setClientPassword(raw) {
 }
 
 function clientKeyOk(params) {
-  const key = params.get("key") || "";
-  if (!key || key.length !== CLIENT_KEY.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(key), Buffer.from(CLIENT_KEY));
+  const key = (params && params.get("key")) || "";
+  if (!key) return false;
+  // Empreintes SHA-256 : toujours 32 octets, donc pas d'exception de taille
+  // si la cle recue contient des caracteres non ASCII.
+  const a = crypto.createHash("sha256").update(key, "utf8").digest();
+  const b = crypto.createHash("sha256").update(CLIENT_KEY, "utf8").digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 function addAudit(id, action, detail, result) {
