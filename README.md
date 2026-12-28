@@ -26,7 +26,7 @@ l'ouverture de l'interface. Pour choisir toi-même le mot de passe, définis la
 variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
 `data/auth.json` pour que le serveur en crée un nouveau).
 
-## Sécurité : TLS, mot de passe et clé client
+## Sécurité : TLS et mots de passe
 
 - **Chiffrement TLS** : tout le trafic passe en HTTPS. Le serveur crée au
   premier démarrage un certificat auto-signé RSA 2048
@@ -37,20 +37,24 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
   (HttpOnly, SameSite=Strict, 12 heures). Après 8 mauvais essais en 5 minutes,
   l'adresse IP est bloquée quelques minutes. Un bouton « Se déconnecter »
   ferme la session.
-- **Clé client** : le serveur génère aussi une clé aléatoire (`clientKey`
-  dans `data/auth.json`). Les requêtes des clients (`/api/client/stream`,
+- **Mot de passe de connexion des clients** : le serveur génère une valeur
+  aléatoire (`clientKey` dans `data/auth.json`), modifiable dans l'onglet
+  **Paramètres serveur**. Les requêtes des clients (`/api/client/stream`,
   `status`, `download`, `update`, `report`) doivent la fournir (`&key=…`),
-  sinon le serveur répond 401. Sans cette clé, aucune autre application ne
-  peut se faire passer pour un client.
+  sinon le serveur répond 401. Sans ce mot de passe, aucune autre application
+  ne peut se faire passer pour un client.
 - **Builder** : chaque client compilé depuis l'interface reçoit à la
-  compilation l'empreinte SHA-256 du certificat (`TLS_PIN`) et la clé client
-  (`CLIENT_KEY`). Le client refuse tout certificat différent et n'accepte que
+  compilation l'empreinte SHA-256 du certificat (`TLS_PIN`) et le mot de
+  passe de connexion (`CLIENT_PASSWORD`). Le client l'envoie tout seul à
+  chaque requête. Il refuse tout certificat différent et n'accepte que
   `https://`. Le panneau Builder affiche l'empreinte épinglée et rappelle que
-  la clé est intégrée.
+  le mot de passe est intégré.
 - Garde `data/tls-key.pem`, `data/auth.json` et `data/update-key.pem`
-  secrets. Si tu supprimes `data/auth.json`, le mot de passe ET la clé client
-  sont régénérés : les clients déjà déployés sont refusés jusqu'à ce qu'ils
-  soient recompilés avec le Builder (ou mis à jour).
+  secrets. Si tu supprimes `data/auth.json`, le mot de passe de la console ET
+  le mot de passe de connexion des clients sont régénérés. Si tu changes le
+  mot de passe de connexion dans **Paramètres serveur**, les clients déjà
+  installés sont refusés jusqu'à leur mise à jour ou recompilation avec le
+  Builder.
 
 ## Dossiers
 
@@ -67,8 +71,9 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
   Ce dossier n'est pas envoyé sur GitHub.
 - `data/` (créé au premier démarrage, hors GitHub) : `notes.json` (notes
   internes), `audit.log` (journal des actions), `update-key.pem` (clé privée
-  de signature des mises à jour), `auth.json` (hash du mot de passe et clé
-  client), `tls-cert.pem` et `tls-key.pem` (certificat et clé TLS).
+  de signature des mises à jour),   `auth.json` (hash du mot de passe de la console et mot de passe de
+  connexion des clients), `tls-cert.pem` et `tls-key.pem` (certificat et clé
+  TLS).
 
 ## Créer un client depuis l'interface
 
@@ -84,9 +89,10 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
 3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
    en HTTPS par défaut à l'adresse et au port indiqués. Les sources de
    `client/` ne sont pas modifiées : l'adresse, le mutex, l'empreinte TLS du
-   serveur (`TLS_PIN`) et la clé client (`CLIENT_KEY`) sont intégrés à la
-   compilation. Le panneau Builder affiche l'empreinte SHA-256 épinglée et
-   rappelle que la clé client est intégrée automatiquement.
+   serveur (`TLS_PIN`) et le mot de passe de connexion (`CLIENT_PASSWORD`,
+   défini dans l'onglet Paramètres serveur) sont intégrés à la compilation.
+   Le panneau Builder affiche l'empreinte SHA-256 épinglée et rappelle que le
+   mot de passe est intégré automatiquement.
    Deux clients avec le même mutex ne peuvent pas tourner en même temps
    sur le même poste : le second lancement s'arrête tout de suite.
 
@@ -154,8 +160,12 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
   fenêtre séparée : message groupé et « Reconnecter » pour tous les clients
   cochés.
 - **Builder** : création du client (adresse, port, mutex avec bouton
-  « Générer », rappel de la sécurité TLS/clé client, compilation,
-  téléchargement de l'exécutable Windows).
+  « Générer », rappel de la sécurité TLS/mot de passe de connexion,
+  compilation, téléchargement de l'exécutable Windows).
+- **Paramètres serveur** : mot de passe de connexion des clients (champ
+  « Mot de passe de connexion », bouton « Générer », bouton « Enregistrer »).
+  4 à 64 caractères : lettres, chiffres, point, tiret, souligné. Chaque
+  nouveau client compilé l'intègre automatiquement.
 
 Au chargement, l'interface demande le mot de passe de la console (fenêtre
 « DisViewer — Connexion »). Toutes les routes `/api/*` de la console
@@ -167,6 +177,8 @@ Pages et points d'entrée :
 - `POST /api/login` (`{"password": …}`), `POST /api/logout`,
   `GET /api/session` : connexion et session de la console.
 - `GET /api/security` : état TLS et empreinte SHA-256 du certificat.
+- `GET /api/settings` et `POST /api/settings` (`{"password": …}`) : lit et
+  enregistre le mot de passe de connexion des clients.
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
@@ -191,7 +203,7 @@ Pages et points d'entrée :
 - `POST /api/client/report?id=&kind=&name=&key=` : un client envoie un
   rapport (collecte, sortie de commande, fichier, image BMP, avis). Dernier
   rapport gardé par client et par type. Les routes clients exigent `&key=`
-  (clé client de `data/auth.json`).
+  (mot de passe de connexion des clients).
 - `GET /api/client/report?id=&kind=` : récupère le dernier rapport.
 - `POST /api/client/fileput?id=&dir=&name=` : envoie un fichier (corps brut,
   max 3 Mo) vers le poste ; le client le télécharge avec
@@ -219,15 +231,15 @@ L'exécutable n'utilise que des fichiers déjà présents dans Windows 10/11
 universel). Rien d'autre à installer sur l'ordinateur cible.
 
 Les clients créés par le Builder reçoivent à la compilation l'adresse, le
-mutex, l'empreinte TLS du serveur (`TLS_PIN`), la clé client (`CLIENT_KEY`)
-et la clé publique de vérification des mises à jour (les clés privées
-restent sur le serveur et ne sont jamais envoyées).
+mutex, l'empreinte TLS du serveur (`TLS_PIN`), le mot de passe de connexion
+(`CLIENT_PASSWORD`) et la clé publique de vérification des mises à jour (les
+clés privées restent sur le serveur et ne sont jamais envoyées).
 
-Cette ligne de commande manuelle ne définit ni `TLS_PIN` ni `CLIENT_KEY` :
-le client ainsi compilé est refusé par le serveur sécurisé (401). Pour un
-client utilisable, passe par le Builder, ou ajoute les deux `-D`
-(`-DTLS_PIN=\"…\" -DCLIENT_KEY=\"…\"`, valeurs lues dans la console et
-dans `data/auth.json`).
+Cette ligne de commande manuelle ne définit ni `TLS_PIN` ni
+`CLIENT_PASSWORD` : le client ainsi compilé est refusé par le serveur
+sécurisé (401). Pour un client utilisable, passe par le Builder, ou ajoute
+les deux `-D` (`-DTLS_PIN=\"…\" -DCLIENT_PASSWORD=\"…\"`, valeurs lues
+dans la console et dans l'onglet Paramètres serveur).
 
 Le client vérifie le certificat du serveur : il accepte la poignée de main
 (auto-signée) puis compare l'empreinte SHA-256 du certificat reçu avec
@@ -326,7 +338,7 @@ le Builder (gcc) est disponible sur le serveur.
 - Le client ouvre une requête HTTPS permanente vers `/api/client/stream`.
   La version de l'agent (`APP_VERSION` dans `client/client.h`) est envoyée
   dans l'adresse de ce flux, à chaque connexion.
-- Chaque requête du client porte la clé client (`key`).
+- Chaque requête du client porte le mot de passe de connexion (`key`).
 - Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
   d'utilisateur, le temps d'inactivité, la fenêtre active, le ping mesuré et
   la charge processeur / mémoire (`cpu`, `mem`, `memtot` en Mo).

@@ -62,7 +62,7 @@ static int build_status_path(char *out, size_t outlen, int idle, const char *cap
     url_encode(caption ? caption : "", enc_caption, sizeof enc_caption);
     len = snprintf(out, outlen,
                    "/api/client/status?id=%s&user=%s&idle=%d&caption=%s&cpu=%d&mem=%lu&memtot=%lu&key=%s",
-                   g_client.id, enc_user, idle, enc_caption, cpu, mem_used, mem_total, CLIENT_KEY);
+                   g_client.id, enc_user, idle, enc_caption, cpu, mem_used, mem_total, CLIENT_PASSWORD);
     if (len <= 0 || (size_t)len >= outlen) return 0;
     if (ping >= 0 && (size_t)len + 16 < outlen) {
         snprintf(out + len, outlen - (size_t)len, "&ping=%d", ping);
@@ -264,9 +264,9 @@ int net_post_report(const char *kind, const char *name, const void *data, size_t
     if (name && *name) {
         url_encode(name, enc_name, sizeof enc_name);
         n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&name=%s&key=%s", g_client.id, kind,
-                     enc_name, CLIENT_KEY);
+                     enc_name, CLIENT_PASSWORD);
     } else {
-        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&key=%s", g_client.id, kind, CLIENT_KEY);
+        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&key=%s", g_client.id, kind, CLIENT_PASSWORD);
     }
     if (n <= 0 || (size_t)n >= sizeof path) return 0;
     if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) <= 0) return 0;
@@ -315,7 +315,7 @@ int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t m
     *outlen = 0;
     if (!path || !*path || maxlen < 1) return 0;
     /* Cle client ajoutee automatiquement a l'adresse. */
-    if (snprintf(full, sizeof full, "%s%ckey=%s", path, strchr(path, '?') ? '&' : '?', CLIENT_KEY) < 0) return 0;
+    if (snprintf(full, sizeof full, "%s%ckey=%s", path, strchr(path, '?') ? '&' : '?', CLIENT_PASSWORD) < 0) return 0;
     if (strlen(full) >= 2000) return 0;
     if (MultiByteToWideChar(CP_UTF8, 0, full, -1, wpath, 2048) <= 0) return 0;
 

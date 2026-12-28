@@ -274,9 +274,31 @@ if (authDirty) {
     /* disque indisponible */
   }
 }
-const CLIENT_KEY = auth.clientKey;
+let CLIENT_KEY = auth.clientKey;
 const sessions = new Map();
 const loginFails = new Map();
+const CLIENT_PASSWORD_RE = /^[A-Za-z0-9._-]{4,64}$/;
+
+function saveAuth() {
+  try {
+    fs.writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* Mot de passe de connexion des clients (modifiable dans « Parametres serveur »). */
+function setClientPassword(raw) {
+  const pwd = typeof raw === "string" ? raw.trim() : "";
+  if (!CLIENT_PASSWORD_RE.test(pwd)) {
+    return { error: "Mot de passe : 4 à 64 caractères (lettres, chiffres, . _ -)." };
+  }
+  CLIENT_KEY = pwd;
+  auth.clientKey = pwd;
+  if (!saveAuth()) return { error: "Impossible d'enregistrer le mot de passe." };
+  return { password: pwd };
+}
 
 function checkPassword(password) {
   if (typeof password !== "string" || !password || !auth.hash || !auth.salt) return false;
@@ -816,7 +838,7 @@ function writeBuildConfig(file, serverUrl, mutex) {
       `#define UPDATE_N "${UPDATE_N}"\n` +
       `#define UPDATE_E "${UPDATE_E}"\n` +
       `#define TLS_PIN "${tlsFingerprint}"\n` +
-      `#define CLIENT_KEY "${CLIENT_KEY}"\n`,
+      `#define CLIENT_PASSWORD "${CLIENT_KEY}"\n`,
     "utf8"
   );
 }
@@ -1408,6 +1430,24 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
     } else if (!sessionOk(req)) {
       return requireAuth(res, "Connexion requise.");
     }
+  }
+
+  // ---- Parametres serveur (mot de passe de connexion des clients) ----
+  if (pathname === "/api/settings") {
+    if (req.method === "GET") {
+      return sendJson(res, 200, { ok: true, password: CLIENT_KEY });
+    }
+    if (req.method === "POST") {
+      return readJsonBody(req, 2048, (err, body) => {
+        if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
+        const result = setClientPassword(body.password);
+        if (result.error) return sendJson(res, 400, { ok: false, error: result.error });
+        addAudit("server", "settings", "mot de passe de connexion des clients modifié", "ok");
+        console.log("Mot de passe de connexion des clients modifié.");
+        sendJson(res, 200, { ok: true, password: result.password });
+      });
+    }
+    return methodNotAllowed(res);
   }
 
   // ---- Routes POST ----

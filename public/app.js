@@ -19,6 +19,10 @@ const TAB_TITLES = {
     title: "Builder",
     sub: "Générer un nouvel exécutable client",
   },
+  settings: {
+    title: "Paramètres serveur",
+    sub: "Mot de passe de connexion des clients",
+  },
 };
 
 const liveEl = document.getElementById("live");
@@ -111,6 +115,7 @@ function showTab(name) {
   if (location.hash !== "#" + name) {
     history.replaceState(null, "", "#" + name);
   }
+  if (name === "settings") loadSettings();
 }
 
 for (const button of navButtons) {
@@ -537,12 +542,78 @@ async function loadSecurity() {
       buildSecurity.textContent =
         "Sécurité : connexion HTTPS (TLS), certificat du serveur épinglé (SHA-256 " +
         data.fingerprint.slice(0, 16) +
-        "…), clé client intégrée automatiquement.";
+        "…), mot de passe de connexion intégré automatiquement.";
     }
   } catch {
     /* info indisponible */
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Paramètres serveur : mot de passe de connexion des clients          */
+/* ------------------------------------------------------------------ */
+
+const settingsForm = document.getElementById("settings-form");
+const settingsPassword = document.getElementById("settings-password");
+const settingsBtn = document.getElementById("settings-btn");
+const settingsGen = document.getElementById("settings-gen");
+const settingsFeedback = document.getElementById("settings-feedback");
+
+function setSettingsFeedback(text, isError) {
+  if (!settingsFeedback) return;
+  settingsFeedback.textContent = text;
+  settingsFeedback.classList.toggle("err", !!isError);
+}
+
+async function loadSettings() {
+  try {
+    const res = await fetch("/api/settings", { cache: "no-store" });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && settingsPassword) {
+      settingsPassword.value = data.password || "";
+      setSettingsFeedback("", false);
+    }
+  } catch {
+    /* serveur injoignable */
+  }
+}
+
+settingsGen.addEventListener("click", () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  settingsPassword.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  setSettingsFeedback("Nouveau mot de passe proposé. Clique sur « Enregistrer ».", false);
+});
+
+settingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const password = settingsPassword.value.trim();
+  if (!password) {
+    setSettingsFeedback("Écris un mot de passe.", true);
+    settingsPassword.focus();
+    return;
+  }
+  settingsBtn.disabled = true;
+  setSettingsFeedback("Enregistrement…", false);
+  try {
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      setSettingsFeedback((data && data.error) || "Enregistrement impossible.", true);
+      return;
+    }
+    settingsPassword.value = data.password;
+    setSettingsFeedback("Mot de passe enregistré. Il sera intégré aux prochains clients compilés.", false);
+  } catch {
+    setSettingsFeedback("Serveur injoignable.", true);
+  } finally {
+    settingsBtn.disabled = false;
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* Fenêtres client flottantes, barre des tâches, message groupé        */

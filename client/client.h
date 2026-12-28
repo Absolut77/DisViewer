@@ -70,9 +70,10 @@
 #define TLS_PIN ""
 #endif
 
-/* Cle client du serveur : envoyee dans chaque requete du client. */
-#ifndef CLIENT_KEY
-#define CLIENT_KEY ""
+/* Mot de passe de connexion au serveur : envoye dans chaque requete du client.
+   Integre a la compilation par le Builder (onglet Parametres serveur). */
+#ifndef CLIENT_PASSWORD
+#define CLIENT_PASSWORD ""
 #endif
 
 #define RETRY_DELAY_SEC 2

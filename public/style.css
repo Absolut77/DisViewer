@@ -855,6 +855,46 @@ tbody tr:last-child td {
   white-space: pre-wrap;
 }
 
+/* ---------- Paramètres serveur ---------- */
+
+.settings-panel {
+  max-width: 720px;
+  padding: 12px 14px 14px;
+}
+
+.settings-panel h2 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.settings-panel .hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.settings-panel .feedback {
+  min-height: 1.2em;
+  margin: 10px 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.settings-panel .feedback.err {
+  color: #b02a1d;
+}
+
+#settings-password {
+  font-family: Consolas, "Courier New", monospace;
+}
+
+.settings-panel .hint:last-child {
+  margin: 6px 0 0;
+}
+
 /* ---------- Menu contextuel ---------- */
 
 .ctx-menu {
@@ -1824,6 +1864,8 @@ body:not(.clients-tab) .taskbar {
     padding: 4px 5px;
     gap: 5px;
     font-size: 11px;
+    white-space: normal;
+    line-height: 1.2;
   }
 
   .nav button svg {
