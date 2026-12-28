@@ -738,13 +738,22 @@ static const wchar_t *path_basename(const wchar_t *wpath, wchar_t *out, size_t o
     return out;
 }
 
+/* Accord par session, atomique : 0 = jamais demande, 1 = demande en cours,
+ * 2 = accepte. Un seul dialogue a la fois par type d'action. */
 static int consent_for(LONG *flag, const char *label, const char *question) {
-    if (InterlockedCompareExchange(flag, 0, 0)) return 1;
+    LONG state;
+    for (;;) {
+        state = InterlockedCompareExchange(flag, 1, 0);
+        if (state == 0) break;       /* 0 -> 1 : ce thread pose la question */
+        if (state == 2) return 1;    /* deja accepte pour la session */
+        Sleep(25);                   /* demande en cours : on attend la reponse */
+    }
     if (!ui_ask_consent(question)) {
+        InterlockedExchange(flag, 0);
         notify("Demande refusée par la personne au poste : %s.", label);
         return 0;
     }
-    InterlockedExchange(flag, 1);
+    InterlockedExchange(flag, 2);
     notify("Demande acceptée par la personne au poste : %s.", label);
     return 1;
 }
