@@ -62,9 +62,16 @@ int main(int argc, char **argv) {
        (DEFAULT_MUTEX). Le mutex reste ouvert jusqu'a la fin du processus. */
     {
         wchar_t mname[128] = L"Local\\";
+        DWORD err;
         to_wide(DEFAULT_MUTEX, mname + 6, 128 - 6);
         mutex = CreateMutexW(NULL, TRUE, mname);
-        if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        err = GetLastError();
+        if (!mutex) {
+            MessageBoxW(NULL, L"Impossible de démarrer le client (mutex non créé).", L"DisViewer",
+                        MB_OK | MB_ICONWARNING);
+            return 1;
+        }
+        if (err == ERROR_ALREADY_EXISTS) {
             CloseHandle(mutex);
             return 0;
         }
