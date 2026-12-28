@@ -7,10 +7,6 @@ const STATUS_CLASS = {
   offline: "offline",
 };
 const TAB_TITLES = {
-  dashboard: {
-    title: "Dashboard",
-    sub: "Vue d’ensemble en temps réel",
-  },
   clients: {
     title: "Clients",
     sub: "Tous les postes enregistrés sur le serveur",
@@ -18,6 +14,10 @@ const TAB_TITLES = {
   builder: {
     title: "Builder",
     sub: "Générer un nouvel exécutable client",
+  },
+  settings: {
+    title: "Paramètres",
+    sub: "Mot de passe de connexion des clients",
   },
 };
 
@@ -29,51 +29,7 @@ const navButtons = document.querySelectorAll("#nav button");
 const tabs = document.querySelectorAll(".tab");
 const clientsCount = document.getElementById("clients-count");
 
-/* --- Connexion a la console --- */
-const loginOverlay = document.getElementById("login-overlay");
-const loginPassword = document.getElementById("login-password");
-const loginBtn = document.getElementById("login-btn");
-const loginFeedback = document.getElementById("login-feedback");
-const logoutBtn = document.getElementById("logout-btn");
-const nativeFetch = window.fetch.bind(window);
 let appStarted = false;
-
-function showLogin(message) {
-  if (!loginOverlay) return;
-  loginOverlay.hidden = false;
-  if (message) {
-    loginFeedback.textContent = message;
-    loginFeedback.className = "modal-feedback err";
-  }
-  setTimeout(() => loginPassword && loginPassword.focus(), 30);
-}
-
-function hideLogin() {
-  if (loginOverlay) loginOverlay.hidden = true;
-  if (loginPassword) loginPassword.value = "";
-  if (loginFeedback) {
-    loginFeedback.textContent = "";
-    loginFeedback.className = "modal-feedback";
-  }
-}
-
-/* Une reponse 401 (session expiree) rouvre la fenetre de connexion. */
-window.fetch = async (...args) => {
-  const res = await nativeFetch(...args);
-  const target = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
-  if (res.status === 401 && !target.includes("/api/login") && !target.includes("/api/session")) {
-    showLogin("Session expirée. Reconnecte-toi.");
-  }
-  return res;
-};
-
-/* --- Dashboard --- */
-const statOnline = document.getElementById("stat-online");
-const statOffline = document.getElementById("stat-offline");
-const statTotal = document.getElementById("stat-total");
-const statPing = document.getElementById("stat-ping");
-const dashList = document.getElementById("dash-online");
-const dashEmpty = document.getElementById("dash-empty");
 
 /* --- Clients --- */
 const summaryEl = document.getElementById("summary");
@@ -98,7 +54,7 @@ const selectedIds = new Set();
 /* ------------------------------------------------------------------ */
 
 function showTab(name) {
-  if (!TAB_TITLES[name]) name = "dashboard";
+  if (!TAB_TITLES[name]) name = "clients";
   for (const button of navButtons) {
     button.classList.toggle("active", button.dataset.tab === name);
   }
@@ -111,6 +67,7 @@ function showTab(name) {
   if (location.hash !== "#" + name) {
     history.replaceState(null, "", "#" + name);
   }
+  if (name === "settings") loadSettings();
 }
 
 for (const button of navButtons) {
@@ -315,42 +272,10 @@ function updateSelectBar() {
   checkAll.indeterminate = selectedOnline > 0 && selectedOnline < onlineClients.length;
 }
 
-function buildDashItem(client, now) {
-  const li = document.createElement("li");
-  li.append(el("strong", client.name || "Client sans nom"));
-
-  const parts = [];
-  if (client.os && client.os !== "inconnu") parts.push(client.os);
-  if (typeof client.pingMs === "number") parts.push(`${client.pingMs} ms`);
-  const idle = idleText(client, now);
-  if (idle !== "—") parts.push(idle);
-
-  li.append(el("span", parts.join(" · ") || "—", "muted"));
-  return li;
-}
-
 function render() {
   const now = Date.now();
   const onlineClients = clients.filter((c) => c.status !== "offline");
   const offline = clients.length - onlineClients.length;
-
-  /* Dashboard */
-  statOnline.textContent = String(onlineClients.length);
-  statOffline.textContent = String(offline);
-  statTotal.textContent = String(clients.length);
-
-  const pings = onlineClients
-    .map((c) => c.pingMs)
-    .filter((p) => typeof p === "number");
-  statPing.textContent = pings.length
-    ? `${Math.round(pings.reduce((a, b) => a + b, 0) / pings.length)} ms`
-    : "—";
-
-  dashEmpty.hidden = onlineClients.length > 0;
-  dashList.replaceChildren();
-  for (const client of onlineClients) {
-    dashList.append(buildDashItem(client, now));
-  }
 
   /* Clients */
   clientsCount.textContent = clients.length ? ` (${clients.length})` : "";
@@ -416,26 +341,16 @@ function connect() {
     }
   };
 
-  source.onerror = () => {
-    setLive(false, "Reconnexion…");
-    nativeFetch("/api/session", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (!data || !data.authenticated) showLogin("Session expirée. Reconnecte-toi.");
-      })
-      .catch(() => {
-        /* serveur injoignable : EventSource réessaie */
-      });
-  };
+  source.onerror = () => setLive(false, "Reconnexion…");
 }
 
-/* Démarre l'interface après la connexion (mot de passe validé). */
+/* Démarre l'interface. */
 function startApp() {
   if (appStarted) return;
   appStarted = true;
   connect();
   setInterval(render, 1000);
-  showTab(location.hash.slice(1) || "dashboard");
+  showTab(location.hash.slice(1) || "clients");
   generateMutex();
   loadSecurity();
   loadBuilderPassword();
@@ -631,7 +546,7 @@ const AUDIT_LABELS = {
 };
 
 const ROLE_NAMES = [
-  "title", "sub", "reconnect", "update", "minimize", "maximize", "close", "close2", "tabs", "footer",
+  "title", "sub", "reconnect", "update", "minimize", "maximize", "close", "close2", "footer",
   "msg-text", "msg-send", "msg-feedback", "info-body",
   "meter-cpu", "meter-cpu-val", "meter-mem", "meter-mem-val", "monitor-canvas",
   "fbProcs", "tbProcs", "fbSvc", "tbSvc", "fbStartup", "tbStartup", "fbNet", "tbNet",
@@ -722,7 +637,7 @@ function collectRefs(root) {
   for (const role of ROLE_NAMES) {
     refs[role] = root.querySelector(`[data-role="${role}"]`);
   }
-  refs.tabButtons = root.querySelectorAll('[data-role="tabs"] button, [data-role="tree"] button');
+  refs.tabButtons = root.querySelectorAll('[data-role="tree"] button');
   refs.panes = root.querySelectorAll(".pane[data-pane]");
   return refs;
 }
@@ -1872,76 +1787,73 @@ selectClear.addEventListener("click", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Connexion : mot de passe du serveur                                 */
+/* Paramètres : mot de passe de connexion des clients                  */
 /* ------------------------------------------------------------------ */
 
-async function submitLogin() {
-  const password = loginPassword.value;
+const settingsForm = document.getElementById("settings-form");
+const settingsPassword = document.getElementById("settings-password");
+const settingsBtn = document.getElementById("settings-btn");
+const settingsGen = document.getElementById("settings-gen");
+const settingsFeedback = document.getElementById("settings-feedback");
+
+function setSettingsFeedback(text, isError) {
+  if (!settingsFeedback) return;
+  settingsFeedback.textContent = text;
+  settingsFeedback.classList.toggle("err", !!isError);
+}
+
+async function loadSettings() {
+  try {
+    const res = await fetch("/api/settings", { cache: "no-store" });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && settingsPassword) {
+      settingsPassword.value = data.password || "";
+      setSettingsFeedback("", false);
+    }
+  } catch {
+    /* serveur injoignable */
+  }
+}
+
+settingsGen.addEventListener("click", () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  settingsPassword.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  setSettingsFeedback("Nouveau mot de passe proposé. Clique sur « Enregistrer ».", false);
+});
+
+settingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const password = settingsPassword.value.trim();
   if (!password) {
-    loginFeedback.textContent = "Écris le mot de passe.";
-    loginFeedback.className = "modal-feedback err";
-    loginPassword.focus();
+    setSettingsFeedback("Écris un mot de passe.", true);
+    settingsPassword.focus();
     return;
   }
-  loginBtn.disabled = true;
-  loginFeedback.textContent = "Connexion…";
-  loginFeedback.className = "modal-feedback";
+  settingsBtn.disabled = true;
+  setSettingsFeedback("Enregistrement…", false);
   try {
-    const res = await nativeFetch("/api/login", {
+    const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password }),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok) {
-      loginFeedback.textContent = (data && data.error) || "Connexion impossible.";
-      loginFeedback.className = "modal-feedback err";
+      setSettingsFeedback((data && data.error) || "Enregistrement impossible.", true);
       return;
     }
-    if (appStarted) {
-      location.reload();
-      return;
-    }
-    hideLogin();
-    startApp();
+    settingsPassword.value = data.password;
+    buildPassword.value = data.password;
+    setSettingsFeedback(
+      "Mot de passe enregistré. Il sera intégré aux prochains clients compilés dans le Builder.",
+      false
+    );
   } catch {
-    loginFeedback.textContent = "Serveur injoignable.";
-    loginFeedback.className = "modal-feedback err";
+    setSettingsFeedback("Serveur injoignable.", true);
   } finally {
-    loginBtn.disabled = false;
-  }
-}
-
-loginBtn.addEventListener("click", submitLogin);
-loginPassword.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    submitLogin();
+    settingsBtn.disabled = false;
   }
 });
 
-logoutBtn.addEventListener("click", async () => {
-  try {
-    await nativeFetch("/api/logout", { method: "POST" });
-  } catch {
-    /* deja deconnecte */
-  }
-  location.reload();
-});
-
-async function checkSession() {
-  try {
-    const res = await nativeFetch("/api/session", { cache: "no-store" });
-    const data = await res.json().catch(() => null);
-    if (res.ok && data && data.authenticated) {
-      hideLogin();
-      startApp();
-    } else {
-      showLogin();
-    }
-  } catch {
-    showLogin("Serveur injoignable.");
-  }
-}
-
-checkSession();
+startApp();

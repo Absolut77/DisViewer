@@ -71,7 +71,7 @@
 #endif
 
 /* Mot de passe de connexion au serveur : envoye dans chaque requete du client.
-   Integre a la compilation par le Builder (onglet Parametres serveur). */
+   Defini dans l'onglet Parametres et integre a la compilation par le Builder. */
 #ifndef CLIENT_PASSWORD
 #define CLIENT_PASSWORD ""
 #endif

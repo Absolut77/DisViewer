@@ -20,11 +20,8 @@ Le serveur écoute en HTTPS sur le port 3000 (variable `PORT` pour changer).
 Ouvre `https://localhost:3000` dans le navigateur : le certificat étant
 auto-signé, le navigateur affiche un avertissement à accepter une fois.
 
-Au premier démarrage, le serveur affiche dans la console un **mot de passe
-de la console** (14 caractères aléatoires). Note-le : il est demandé à
-l'ouverture de l'interface. Pour choisir toi-même le mot de passe, définis la
-variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
-`data/auth.json` pour que le serveur en crée un nouveau).
+L'accès à la console n'est pas protégé par mot de passe : seul le mot de
+passe de connexion des clients est demandé (onglet **Paramètres**).
 
 ## Sécurité : TLS et mots de passe
 
@@ -32,18 +29,13 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
   premier démarrage un certificat auto-signé RSA 2048
   (`data/tls-cert.pem` et `data/tls-key.pem`) et calcule son empreinte
   SHA-256, affichée dans la console.
-- **Mot de passe de la console** : stocké sous forme de hash scrypt dans
-  `data/auth.json` (jamais en clair). La session est un cookie `dv_session`
-  (HttpOnly, SameSite=Strict, 12 heures). Après 8 mauvais essais en 5 minutes,
-  l'adresse IP est bloquée quelques minutes. Un bouton « Se déconnecter »
-  ferme la session.
 - **Mot de passe de connexion des clients** : le serveur génère une valeur
-  aléatoire (`clientKey` dans `data/auth.json`), modifiable dans le Builder
-  (champ « Mot de passe de connexion des clients »). Les requêtes des clients
-  (`/api/client/stream`,
-  `status`, `download`, `update`, `report`) doivent la fournir (`&key=…`),
-  sinon le serveur répond 401. Sans ce mot de passe, aucune autre application
-  ne peut se faire passer pour un client.
+  aléatoire (`clientKey` dans `data/auth.json`), modifiable dans l'onglet
+  **Paramètres** (champ « Mot de passe de connexion des clients ») et dans le
+  Builder. Les requêtes des clients (`/api/client/stream`, `status`,
+  `download`, `update`, `report`) doivent la fournir (`&key=…`), sinon le
+  serveur répond 401. Sans ce mot de passe, aucune autre application ne peut
+  se faire passer pour un client.
 - **Builder** : chaque client compilé depuis l'interface reçoit à la
   compilation l'empreinte SHA-256 du certificat (`TLS_PIN`) et le mot de
   passe de connexion (`CLIENT_PASSWORD`). Le client l'envoie tout seul à
@@ -51,10 +43,10 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
   `https://`. Le panneau Builder affiche l'empreinte épinglée et rappelle que
   le mot de passe est intégré.
 - Garde `data/tls-key.pem`, `data/auth.json` et `data/update-key.pem`
-  secrets. Si tu supprimes `data/auth.json`, le mot de passe de la console ET
-  le mot de passe de connexion des clients sont régénérés. Si tu changes le
-  Builder, les clients déjà installés sont refusés jusqu'à leur mise à jour
-  ou recompilation avec le Builder.
+  secrets. Si tu supprimes `data/auth.json`, le mot de passe de connexion des
+  clients est régénéré. Si tu changes le mot de passe (Paramètres ou Builder),
+  les clients déjà installés sont refusés jusqu'à leur mise à jour ou
+  recompilation avec le Builder.
 
 ## Dossiers
 
@@ -71,9 +63,8 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
   Ce dossier n'est pas envoyé sur GitHub.
 - `data/` (créé au premier démarrage, hors GitHub) : `notes.json` (notes
   internes), `audit.log` (journal des actions), `update-key.pem` (clé privée
-  de signature des mises à jour),   `auth.json` (hash du mot de passe de la console et mot de passe de
-  connexion des clients), `tls-cert.pem` et `tls-key.pem` (certificat et clé
-  TLS).
+  de signature des mises à jour), `auth.json` (mot de passe de connexion des
+  clients), `tls-cert.pem` et `tls-key.pem` (certificat et clé TLS).
 
 ## Créer un client depuis l'interface
 
@@ -105,9 +96,7 @@ titre bleu clair, cadres gris, listes blanches quadrillées et icônes.
 
 Une barre latérale à gauche, avec une icône par entrée, donne accès à trois onglets :
 
-- **Dashboard** : vue d'ensemble (clients connectés, hors ligne, total,
-  ping moyen) et liste des clients connectés en ce moment.
-- **Clients** : tableau complet de tous les clients (statut, utilisateur,
+- **Clients** (onglet d'ouverture) : tableau complet de tous les clients (statut, utilisateur,
   système, provenance, IP, ping, inactivité, fenêtre active, connexion).
   Chaque ligne a une case à cocher ; la case de l'en-tête coche ou décoche
   tous les clients connectés. La barre de sélection indique le nombre de
@@ -119,8 +108,8 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
   barre de titre (« Control : [poste / utilisateur], Socket : [id]. »),
   se redimensionne par son coin, se réduit avec « — », s'agrandit avec
   « □ » ou par un double-clic sur sa barre de titre. Chaque fenêtre a un
-  menu à gauche, avec une icône par fonction (dossier pour Fichiers,
-  globe pour Réseau, etc.), doublé des mêmes onglets en haut à droite.
+  seul menu à gauche, avec une icône par fonction (dossier pour Fichiers,
+  globe pour Réseau, etc.).
   Une barre des tâches
   en bas de l'onglet Clients liste les fenêtres ouvertes : un clic amène la
   fenêtre au premier plan (ou la réduit), « × » la ferme, « Tout fermer »
@@ -165,20 +154,22 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
   l'exécutable Windows). Le mot de passe saisi (4 à 64 caractères : lettres,
   chiffres, point, tiret, souligné) est enregistré sur le serveur au moment
   de la compilation, puis intégré au client compilé.
+- **Paramètres** : mot de passe de connexion des clients (champ « Mot de
+  passe de connexion des clients », bouton « Générer », bouton
+  « Enregistrer »). 4 à 64 caractères : lettres, chiffres, point, tiret,
+  souligné. Chaque client compilé l'intègre automatiquement.
 
-Au chargement, l'interface demande le mot de passe de la console (fenêtre
-« DisViewer — Connexion »). Toutes les routes `/api/*` de la console
-exigent une session, sauf `/api/login`, `/api/logout` et `/api/session`.
+L'interface s'ouvre directement, sans mot de passe. Les routes `/api/*` de
+la console sont libres ; seules les routes des clients exigent le mot de passe
+de connexion (`&key=…`).
 
 Pages et points d'entrée :
 
 - `/` : interface.
-- `POST /api/login` (`{"password": …}`), `POST /api/logout`,
-  `GET /api/session` : connexion et session de la console.
 - `GET /api/security` : état TLS et empreinte SHA-256 du certificat.
 - `GET /api/settings` et `POST /api/settings` (`{"password": …}`) : lit et
-  enregistre le mot de passe de connexion des clients (utilisé par le champ
-  du Builder).
+  enregistre le mot de passe de connexion des clients (onglet Paramètres et
+  champ du Builder).
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.

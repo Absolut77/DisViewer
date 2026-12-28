@@ -26,7 +26,6 @@ const UPDATE_KEY_FILE = path.join(DATA_DIR, "update-key.pem");
 const AUTH_FILE = path.join(DATA_DIR, "auth.json");
 const TLS_KEY_FILE = path.join(DATA_DIR, "tls-key.pem");
 const TLS_CERT_FILE = path.join(DATA_DIR, "tls-cert.pem");
-const SESSION_TTL_MS = 12 * 3600 * 1000;
 const UPLOAD_TTL_MS = 5 * 60 * 1000;
 const FILE_MAX_BYTES = 3 * 1024 * 1024;
 // Taille maximale d'un rapport envoye par un client (octets).
@@ -227,47 +226,16 @@ try {
   console.log("Certificat TLS créé dans data/tls-cert.pem");
 }
 
-/* ------------------- Mot de passe et cle client ------------------- */
+/* ------- Mot de passe de connexion des clients (data/auth.json) ------- */
 
-function hashPassword(password, salt) {
-  return crypto.scryptSync(password, salt, 64).toString("hex");
-}
-
-function makePassword() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-  const bytes = crypto.randomBytes(14);
-  let out = "";
-  for (let i = 0; i < 14; i++) out += chars[bytes[i] % chars.length];
-  return out;
-}
-
-let auth = { salt: "", hash: "", clientKey: "" };
+let auth = { clientKey: "" };
 try {
   auth = { ...auth, ...JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")) };
 } catch {
   /* premier demarrage */
 }
-let authDirty = false;
-if (!auth.clientKey || !/^[a-f0-9]{64}$/.test(auth.clientKey)) {
+if (!auth.clientKey || !/^[A-Za-z0-9._-]{4,64}$/.test(auth.clientKey)) {
   auth.clientKey = crypto.randomBytes(32).toString("hex");
-  authDirty = true;
-}
-const envPassword = process.env.DISVIEWER_PASSWORD;
-if (envPassword) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  auth.salt = salt;
-  auth.hash = hashPassword(envPassword, salt);
-  authDirty = true;
-} else if (!auth.hash || !auth.salt) {
-  const pwd = makePassword();
-  const salt = crypto.randomBytes(16).toString("hex");
-  auth.salt = salt;
-  auth.hash = hashPassword(pwd, salt);
-  authDirty = true;
-  console.log(`Mot de passe de la console créé : ${pwd}`);
-  console.log("Note-le. Pour le changer : variable DISVIEWER_PASSWORD, ou supprime data/auth.json.");
-}
-if (authDirty) {
   try {
     fs.writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), { mode: 0o600 });
   } catch {
@@ -275,8 +243,6 @@ if (authDirty) {
   }
 }
 let CLIENT_KEY = auth.clientKey;
-const sessions = new Map();
-const loginFails = new Map();
 const CLIENT_PASSWORD_RE = /^[A-Za-z0-9._-]{4,64}$/;
 
 function saveAuth() {
@@ -300,50 +266,11 @@ function setClientPassword(raw) {
   return { password: pwd };
 }
 
-function checkPassword(password) {
-  if (typeof password !== "string" || !password || !auth.hash || !auth.salt) return false;
-  const got = crypto.scryptSync(password, auth.salt, 64);
-  const want = Buffer.from(auth.hash, "hex");
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
-}
-
 function clientKeyOk(params) {
   const key = params.get("key") || "";
   if (!key || key.length !== CLIENT_KEY.length) return false;
   return crypto.timingSafeEqual(Buffer.from(key), Buffer.from(CLIENT_KEY));
 }
-
-function parseCookies(req) {
-  const out = {};
-  const raw = req.headers.cookie || "";
-  for (const part of raw.split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
-  }
-  return out;
-}
-
-function sessionOk(req) {
-  const token = parseCookies(req).dv_session || "";
-  if (!token) return false;
-  const exp = sessions.get(token);
-  if (!exp) return false;
-  if (exp < Date.now()) {
-    sessions.delete(token);
-    return false;
-  }
-  return true;
-}
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [token, exp] of sessions) {
-    if (exp < now) sessions.delete(token);
-  }
-  for (const [ip, fail] of loginFails) {
-    if (fail.until < now) loginFails.delete(ip);
-  }
-}, 10 * 60 * 1000).unref();
 
 function addAudit(id, action, detail, result) {
   const entry = {
@@ -715,26 +642,13 @@ function handleClientStatus(req, res, params) {
 /* ---- Interface : flux d'evenements pour les navigateurs. ---- */
 function handleDashboardStream(req, res) {
   openStream(req, res);
-  res.dvSessionToken = parseCookies(req).dv_session || "";
   dashboards.add(res);
   sendEvent(res, {
     type: "clients",
     clients: publicClients(),
     serverTime: new Date().toISOString(),
   });
-  const ping = setInterval(() => {
-    // Session expiree ou deconnectee : on ferme le flux (l'interface redemande le mot de passe).
-    if (!sessionOk(req)) {
-      clearInterval(ping);
-      try {
-        res.end();
-      } catch {
-        /* deja ferme */
-      }
-      return;
-    }
-    writeRaw(res, ": ping\n\n");
-  }, KEEPALIVE_MS);
+  const ping = setInterval(() => writeRaw(res, ": ping\n\n"), KEEPALIVE_MS);
   res.on("close", () => {
     clearInterval(ping);
     dashboards.delete(res);
@@ -1353,32 +1267,6 @@ function requireAuth(res, message) {
   sendJson(res, 401, { ok: false, error: message || "Non autorisé." });
 }
 
-function handleLogin(req, res) {
-  const ip = cleanIp(req.socket.remoteAddress);
-  const fail = loginFails.get(ip);
-  if (fail && fail.until > Date.now() && fail.count >= 8) {
-    return sendJson(res, 429, { ok: false, error: "Trop d'essais. Réessaie dans quelques minutes." });
-  }
-  readJsonBody(req, 2048, (err, body) => {
-    if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
-    if (!checkPassword(body.password)) {
-      const cur = fail && fail.until > Date.now() ? fail : { count: 0, until: Date.now() + 5 * 60 * 1000 };
-      cur.count++;
-      loginFails.set(ip, cur);
-      return sendJson(res, 401, { ok: false, error: "Mot de passe incorrect." });
-    }
-    loginFails.delete(ip);
-    const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, Date.now() + SESSION_TTL_MS);
-    res.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Set-Cookie": `dv_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-    });
-    res.end(JSON.stringify({ ok: true }));
-  });
-}
-
 const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => {
   let url;
   try {
@@ -1392,41 +1280,7 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
   }
   const pathname = url.pathname;
 
-  // ---- Connexion a la console (sans session) ----
-  if (pathname === "/api/login") {
-    if (req.method !== "POST") return methodNotAllowed(res);
-    return handleLogin(req, res);
-  }
-  if (pathname === "/api/logout") {
-    if (req.method !== "POST") return methodNotAllowed(res);
-    const token = parseCookies(req).dv_session;
-    if (token) {
-      sessions.delete(token);
-      // Ferme aussi les flux temps reel ouverts avec cette session.
-      for (const stream of dashboards) {
-        if (stream.dvSessionToken === token) {
-          try {
-            stream.end();
-          } catch {
-            /* deja ferme */
-          }
-        }
-      }
-    }
-    res.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Set-Cookie": "dv_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
-    });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (pathname === "/api/session") {
-    if (req.method !== "GET") return methodNotAllowed(res);
-    return sendJson(res, 200, { ok: true, authenticated: sessionOk(req) });
-  }
-
-  // ---- Protection des routes /api ----
+  // ---- Routes des clients : mot de passe de connexion obligatoire ----
   if (pathname.startsWith("/api/")) {
     const clientRoute =
       pathname === "/api/client/stream" ||
@@ -1434,10 +1288,8 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
       pathname === "/api/client/download" ||
       pathname === "/api/client/update" ||
       (pathname === "/api/client/report" && req.method === "POST");
-    if (clientRoute) {
-      if (!clientKeyOk(url.searchParams)) return requireAuth(res, "Clé client invalide.");
-    } else if (!sessionOk(req)) {
-      return requireAuth(res, "Connexion requise.");
+    if (clientRoute && !clientKeyOk(url.searchParams)) {
+      return requireAuth(res, "Mot de passe client invalide.");
     }
   }
 

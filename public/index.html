@@ -20,25 +20,13 @@
             <span class="dot"></span>
             <span id="live-text">Connexion…</span>
           </div>
-          <button type="button" class="title-btn" id="logout-btn" title="Fermer la session">
-            Se déconnecter
-          </button>
         </div>
 
         <div class="app-body">
           <aside class="sidebar">
             <div class="nav-label">Navigation</div>
             <nav class="nav" id="nav" aria-label="Navigation">
-              <button type="button" data-tab="dashboard" class="active">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <rect x="2" y="2" width="5" height="5" fill="#3fa34d" stroke="#1d5c2a" />
-                  <rect x="9" y="2" width="5" height="5" fill="#3b7dd8" stroke="#1d4c85" />
-                  <rect x="2" y="9" width="5" height="5" fill="#d9821b" stroke="#8a4e0c" />
-                  <rect x="9" y="9" width="5" height="5" fill="#8a5cc7" stroke="#4f3280" />
-                </svg>
-                <span>Dashboard</span>
-              </button>
-              <button type="button" data-tab="clients">
+              <button type="button" data-tab="clients" class="active">
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <rect x="1" y="2" width="14" height="10" fill="#d7e8fb" stroke="#4b6d93" />
                   <rect x="3" y="4" width="10" height="6" fill="#2f6fb5" />
@@ -53,51 +41,29 @@
                 </svg>
                 <span>Builder</span>
               </button>
+              <button type="button" data-tab="settings">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="8" cy="8" r="2.4" fill="#e6ecf3" stroke="#4a5a6a" stroke-width="1.2" />
+                  <path
+                    d="M8 1.2v2.2M8 12.6v2.2M1.2 8h2.2M12.6 8h2.2M3.2 3.2l1.6 1.6M11.2 11.2l1.6 1.6M12.8 3.2l-1.6 1.6M4.8 11.2l-1.6 1.6"
+                    stroke="#4a5a6a"
+                    stroke-width="1.5"
+                  />
+                </svg>
+                <span>Paramètres</span>
+              </button>
             </nav>
           </aside>
 
           <div class="window-body">
           <header class="toolbar">
-            <h1 id="page-title">Dashboard</h1>
-            <p class="page-sub" id="page-sub">Vue d’ensemble en temps réel</p>
+            <h1 id="page-title">Clients</h1>
+            <p class="page-sub" id="page-sub">Tous les postes enregistrés sur le serveur</p>
           </header>
 
           <main class="content">
-            <!-- Onglet Dashboard -->
-            <section class="tab active" id="tab-dashboard">
-              <div class="stats">
-                <div class="stat">
-                  <div class="label">Clients connectés</div>
-                  <div class="value ok" id="stat-online">0</div>
-                </div>
-                <div class="stat">
-                  <div class="label">Hors ligne</div>
-                  <div class="value" id="stat-offline">0</div>
-                </div>
-                <div class="stat">
-                  <div class="label">Total</div>
-                  <div class="value" id="stat-total">0</div>
-                </div>
-                <div class="stat">
-                  <div class="label">Ping moyen</div>
-                  <div class="value" id="stat-ping">—</div>
-                </div>
-              </div>
-
-              <section class="panel">
-                <div class="panel-head">
-                  <h2>Connectés en ce moment</h2>
-                </div>
-                <ul class="mini-list" id="dash-online"></ul>
-                <div class="empty" id="dash-empty">
-                  <p>Aucun client connecté pour l’instant.</p>
-                  <p class="hint">Ouvre l’onglet Builder pour créer un client, puis lance-le.</p>
-                </div>
-              </section>
-            </section>
-
             <!-- Onglet Clients -->
-            <section class="tab" id="tab-clients">
+            <section class="tab active" id="tab-clients">
               <div class="summary" id="summary">Aucun client connecté</div>
 
               <section class="panel clients-panel">
@@ -213,39 +179,42 @@
               </section>
             </section>
 
+            <!-- Onglet Paramètres -->
+            <section class="tab" id="tab-settings">
+              <section class="panel settings-panel">
+                <h2>Paramètres</h2>
+                <p class="hint">
+                  Mot de passe que les clients doivent utiliser pour se connecter au serveur. Il est
+                  enregistré sur le serveur et intégré automatiquement à chaque client compilé dans le
+                  Builder.
+                </p>
+                <form id="settings-form" class="build-form">
+                  <label>
+                    <span>Mot de passe de connexion des clients</span>
+                    <input
+                      id="settings-password"
+                      type="text"
+                      autocomplete="off"
+                      spellcheck="false"
+                      maxlength="64"
+                      required
+                    />
+                  </label>
+                  <button type="submit" id="settings-btn">Enregistrer</button>
+                  <button type="button" id="settings-gen" class="ghost-btn">Générer</button>
+                </form>
+                <p class="feedback" id="settings-feedback"></p>
+                <p class="hint">
+                  4 à 64 caractères : lettres, chiffres, point, tiret, souligné. Après un changement,
+                  les clients déjà installés sont refusés jusqu'à leur mise à jour ou recompilation avec
+                  le Builder.
+                </p>
+              </section>
+            </section>
           </main>
         </div>
         </div>
       </div>
-    </div>
-
-    <!-- Connexion à la console -->
-    <div class="modal-overlay login-overlay" id="login-overlay" hidden>
-      <section class="modal login-window" role="dialog" aria-modal="true" aria-labelledby="login-title">
-        <header class="modal-head">
-          <div class="modal-title">
-            <h2 id="login-title">DisViewer — Connexion</h2>
-            <p class="modal-sub">Accès protégé par mot de passe</p>
-          </div>
-        </header>
-        <div class="modal-body">
-          <label class="modal-field" for="login-password">Mot de passe du serveur</label>
-          <input
-            id="login-password"
-            type="password"
-            class="text-input login-input"
-            autocomplete="current-password"
-          />
-          <div class="modal-actions">
-            <button type="button" id="login-btn" class="primary-btn">Se connecter</button>
-            <span class="modal-feedback" id="login-feedback"></span>
-          </div>
-          <p class="modal-hint" style="margin-top: 8px">
-            Le mot de passe est affiché dans la console au premier démarrage du serveur (ou défini par la
-            variable DISVIEWER_PASSWORD).
-          </p>
-        </div>
-      </section>
     </div>
 
     <!-- Menu contextuel des clients -->
@@ -302,20 +271,6 @@
           </nav>
 
           <div class="win-main">
-            <nav class="modal-tabs" data-role="tabs" aria-label="Actions du client">
-              <button type="button" data-pane="main" class="active">Message</button>
-              <button type="button" data-pane="systeme">Système</button>
-              <button type="button" data-pane="processus">Processus</button>
-              <button type="button" data-pane="services">Services</button>
-              <button type="button" data-pane="demarrage">Démarrage</button>
-              <button type="button" data-pane="reseau">Réseau</button>
-              <button type="button" data-pane="fichiers">Fichiers</button>
-              <button type="button" data-pane="ecran">Écran</button>
-              <button type="button" data-pane="terminal">Terminal</button>
-              <button type="button" data-pane="notes">Notes</button>
-              <button type="button" data-pane="journal">Journal</button>
-            </nav>
-
             <div class="modal-body">
               <section class="pane active" data-pane="main">
                 <div class="modal-section">
