@@ -16,15 +16,23 @@ static int parse_port(const char *s, size_t len, int *port) {
     return 1;
 }
 
-/* http://ADRESSE[:PORT] -> host + port. Rend 0 si l'adresse est refusee. */
-static int parse_server_url(const char *url, char *host, size_t hostlen, int *port) {
+/* https://ADRESSE[:PORT] ou http://ADRESSE[:PORT] -> host + port + tls.
+ * Rend 0 si l'adresse est refusee. */
+static int parse_server_url(const char *url, char *host, size_t hostlen, int *port, int *tls) {
     const char *p = url;
     const char *end;
     const char *colon;
     size_t hl;
 
-    if (strncmp(p, "http://", 7) != 0) return 0;
-    p += 7;
+    if (strncmp(p, "https://", 8) == 0) {
+        *tls = 1;
+        p += 8;
+    } else if (strncmp(p, "http://", 7) == 0) {
+        *tls = 0;
+        p += 7;
+    } else {
+        return 0;
+    }
     end = p + strcspn(p, "/?#");
     colon = memchr(p, ':', (size_t)(end - p));
     if (colon) {
@@ -79,7 +87,10 @@ int client_init(const Options *o) {
     char enc_os[128];
     char enc_ver[32];
 
-    if (!parse_server_url(o->server, g_client.host, sizeof g_client.host, &g_client.port)) return 0;
+    if (!parse_server_url(o->server, g_client.host, sizeof g_client.host, &g_client.port, &g_client.tls))
+        return 0;
+    /* Client compile par le Builder (empreinte TLS integree) : HTTPS obligatoire. */
+    if (TLS_PIN[0] && !g_client.tls) return 0;
     to_wide(g_client.host, g_client.whost, 256);
     to_wide(o->server, g_client.w_server, 512);
     snprintf(g_client.server, sizeof g_client.server, "%s", o->server);
@@ -97,8 +108,8 @@ int client_init(const Options *o) {
     url_encode(os_name, enc_os, sizeof enc_os);
     url_encode(APP_VERSION, enc_ver, sizeof enc_ver);
     snprintf(g_client.stream_path, sizeof g_client.stream_path,
-             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s&ver=%s",
-             g_client.id, enc_name, enc_os, ARCH_NAME, enc_ver);
+             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s&ver=%s&key=%s",
+             g_client.id, enc_name, enc_os, ARCH_NAME, enc_ver, CLIENT_KEY);
 
     g_client.w_name[0] = 0;
     if (o->name && *o->name) {

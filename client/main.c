@@ -16,10 +16,10 @@
  *   Fermer la fenetre par la croix quitte le client.
  *
  * Compilation (Windows, w64devkit), dans le dossier client :
- *   gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt
+ *   gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt -lcrypt32
  *
  * Utilisation :
- *   disviewer-client -server http://ADRESSE:3000 [-name NOM]
+ *   disviewer-client -server https://ADRESSE:3000 [-name NOM]
  *   (ou variable d'environnement DISVIEWER_SERVER)
  */
 #include "client.h"
@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
     parse_args(argc, argv, &o);
     if (o.help || o.bad) {
         MessageBoxW(NULL,
-                    L"Usage : disviewer-client.exe -server http://ADRESSE:3000 [-name NOM]",
+                    L"Usage : disviewer-client.exe -server https://ADRESSE:3000 [-name NOM]",
                     L"DisViewer", MB_OK | MB_ICONINFORMATION);
         return o.bad ? 1 : 0;
     }
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
         wchar_t wurl[300];
         to_wide(o.server, wurl, 300);
         swprintf(msg, 600,
-                 L"Adresse refusée : %ls\n\nUtilise une adresse http://, par exemple http://192.168.1.10:3000",
+                 L"Adresse refusée : %ls\n\nUtilise une adresse https://, par exemple https://192.168.1.10:3000",
                  wurl);
         MessageBoxW(NULL, msg, L"DisViewer", MB_OK | MB_ICONWARNING);
         return 1;

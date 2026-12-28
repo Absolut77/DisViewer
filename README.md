@@ -16,8 +16,41 @@ Sinon, dans une invite de commandes :
 node server.js
 ```
 
-Le serveur écoute sur le port 3000 (variable `PORT` pour changer).
-Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
+Le serveur écoute en HTTPS sur le port 3000 (variable `PORT` pour changer).
+Ouvre `https://localhost:3000` dans le navigateur : le certificat étant
+auto-signé, le navigateur affiche un avertissement à accepter une fois.
+
+Au premier démarrage, le serveur affiche dans la console un **mot de passe
+de la console** (14 caractères aléatoires). Note-le : il est demandé à
+l'ouverture de l'interface. Pour choisir toi-même le mot de passe, définis la
+variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
+`data/auth.json` pour que le serveur en crée un nouveau).
+
+## Sécurité : TLS, mot de passe et clé client
+
+- **Chiffrement TLS** : tout le trafic passe en HTTPS. Le serveur crée au
+  premier démarrage un certificat auto-signé RSA 2048
+  (`data/tls-cert.pem` et `data/tls-key.pem`) et calcule son empreinte
+  SHA-256, affichée dans la console.
+- **Mot de passe de la console** : stocké sous forme de hash scrypt dans
+  `data/auth.json` (jamais en clair). La session est un cookie `dv_session`
+  (HttpOnly, SameSite=Strict, 12 heures). Après 8 mauvais essais en 5 minutes,
+  l'adresse IP est bloquée quelques minutes. Un bouton « Se déconnecter »
+  ferme la session.
+- **Clé client** : le serveur génère aussi une clé aléatoire (`clientKey`
+  dans `data/auth.json`). Les requêtes des clients (`/api/client/stream`,
+  `status`, `download`, `update`, `report`) doivent la fournir (`&key=…`),
+  sinon le serveur répond 401. Sans cette clé, aucune autre application ne
+  peut se faire passer pour un client.
+- **Builder** : chaque client compilé depuis l'interface reçoit à la
+  compilation l'empreinte SHA-256 du certificat (`TLS_PIN`) et la clé client
+  (`CLIENT_KEY`). Le client refuse tout certificat différent et n'accepte que
+  `https://`. Le panneau Builder affiche l'empreinte épinglée et rappelle que
+  la clé est intégrée.
+- Garde `data/tls-key.pem`, `data/auth.json` et `data/update-key.pem`
+  secrets. Si tu supprimes `data/auth.json`, le mot de passe ET la clé client
+  sont régénérés : les clients déjà déployés sont refusés jusqu'à ce qu'ils
+  soient recompilés avec le Builder (ou mis à jour).
 
 ## Dossiers
 
@@ -34,7 +67,8 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
   Ce dossier n'est pas envoyé sur GitHub.
 - `data/` (créé au premier démarrage, hors GitHub) : `notes.json` (notes
   internes), `audit.log` (journal des actions), `update-key.pem` (clé privée
-  de signature des mises à jour).
+  de signature des mises à jour), `auth.json` (hash du mot de passe et clé
+  client), `tls-cert.pem` et `tls-key.pem` (certificat et clé TLS).
 
 ## Créer un client depuis l'interface
 
@@ -48,9 +82,11 @@ Ouvre `http://localhost:3000` dans le navigateur pour voir l'interface.
    généré (MD5 de la date et de l'heure exacte) ; le bouton « Générer » en
    crée un nouveau à chaque clic. Puis clique sur « Compiler le client ».
 3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
-   par défaut à l'adresse et au port indiqués. Les sources de `client/`
-   ne sont pas modifiées : l'adresse et le mutex sont intégrés à la
-   compilation.
+   en HTTPS par défaut à l'adresse et au port indiqués. Les sources de
+   `client/` ne sont pas modifiées : l'adresse, le mutex, l'empreinte TLS du
+   serveur (`TLS_PIN`) et la clé client (`CLIENT_KEY`) sont intégrés à la
+   compilation. Le panneau Builder affiche l'empreinte SHA-256 épinglée et
+   rappelle que la clé client est intégrée automatiquement.
    Deux clients avec le même mutex ne peuvent pas tourner en même temps
    sur le même poste : le second lancement s'arrête tout de suite.
 
@@ -118,11 +154,19 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
   fenêtre séparée : message groupé et « Reconnecter » pour tous les clients
   cochés.
 - **Builder** : création du client (adresse, port, mutex avec bouton
-  « Générer », compilation, téléchargement de l'exécutable Windows).
+  « Générer », rappel de la sécurité TLS/clé client, compilation,
+  téléchargement de l'exécutable Windows).
+
+Au chargement, l'interface demande le mot de passe de la console (fenêtre
+« DisViewer — Connexion »). Toutes les routes `/api/*` de la console
+exigent une session, sauf `/api/login`, `/api/logout` et `/api/session`.
 
 Pages et points d'entrée :
 
 - `/` : interface.
+- `POST /api/login` (`{"password": …}`), `POST /api/logout`,
+  `GET /api/session` : connexion et session de la console.
+- `GET /api/security` : état TLS et empreinte SHA-256 du certificat.
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
@@ -144,9 +188,10 @@ Pages et points d'entrée :
   - `shell` : `text` (commande, 64 Ko et 15 s maximum)
   - `screen` : `state` = `start` ou `stop`
   - `update` (mise à jour signée)
-- `POST /api/client/report?id=&kind=&name=` : un client envoie un rapport
-  (collecte, sortie de commande, fichier, image BMP, avis). Dernier rapport
-  gardé par client et par type.
+- `POST /api/client/report?id=&kind=&name=&key=` : un client envoie un
+  rapport (collecte, sortie de commande, fichier, image BMP, avis). Dernier
+  rapport gardé par client et par type. Les routes clients exigent `&key=`
+  (clé client de `data/auth.json`).
 - `GET /api/client/report?id=&kind=` : récupère le dernier rapport.
 - `POST /api/client/fileput?id=&dir=&name=` : envoie un fichier (corps brut,
   max 3 Mo) vers le poste ; le client le télécharge avec
@@ -164,26 +209,37 @@ Pages et points d'entrée :
 Il faut le compilateur w64devkit (gcc pour Windows). Dans le dossier `client` :
 
 ```bat
-gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt
+gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt -lcrypt32
 ```
 
 Résultat : un seul fichier d'environ 50 Ko.
 L'exécutable n'utilise que des fichiers déjà présents dans Windows 10/11
 (`WINHTTP.dll`, `USER32.dll`, `GDI32.dll`, `SHELL32.dll`, `ADVAPI32.dll`,
-`IPHLPAPI.dll`, `BCRYPT.dll`, `KERNEL32.dll`, le runtime C universel).
-Rien d'autre à installer sur l'ordinateur cible.
+`IPHLPAPI.dll`, `BCRYPT.dll`, `CRYPT32.dll`, `KERNEL32.dll`, le runtime C
+universel). Rien d'autre à installer sur l'ordinateur cible.
 
-Les clients créés par le Builder reçoivent à la compilation la clé publique
-de mise à jour (`data/update-key.pem` côté serveur n'est jamais envoyée).
+Les clients créés par le Builder reçoivent à la compilation l'adresse, le
+mutex, l'empreinte TLS du serveur (`TLS_PIN`), la clé client (`CLIENT_KEY`)
+et la clé publique de vérification des mises à jour (les clés privées
+restent sur le serveur et ne sont jamais envoyées).
 
-Le client fonctionne en HTTP simple : utilise une adresse `http://` (pas HTTPS).
+Cette ligne de commande manuelle ne définit ni `TLS_PIN` ni `CLIENT_KEY` :
+le client ainsi compilé est refusé par le serveur sécurisé (401). Pour un
+client utilisable, passe par le Builder, ou ajoute les deux `-D`
+(`-DTLS_PIN=\"…\" -DCLIENT_KEY=\"…\"`, valeurs lues dans la console et
+dans `data/auth.json`).
+
+Le client vérifie le certificat du serveur : il accepte la poignée de main
+(auto-signée) puis compare l'empreinte SHA-256 du certificat reçu avec
+`TLS_PIN`. Un certificat différent est refusé (l'empreinte est vérifiée pour
+chaque requête). Sans `TLS_PIN`, le client n'accepte que `http://`.
 
 ## Lancer le client (Windows)
 
 Double-clique sur `disviewer-client.exe`, ou en ligne de commande :
 
 ```bat
-disviewer-client.exe -server http://192.168.1.10:3000 -name "PC Bureau"
+disviewer-client.exe -server https://192.168.1.10:3000 -name "PC Bureau"
 ```
 
 - `-server` : adresse du serveur web (ou variable `DISVIEWER_SERVER`).
@@ -267,9 +323,10 @@ le Builder (gcc) est disponible sur le serveur.
 
 ## Comment ça marche
 
-- Le client ouvre une requête HTTP permanente vers `/api/client/stream`.
+- Le client ouvre une requête HTTPS permanente vers `/api/client/stream`.
   La version de l'agent (`APP_VERSION` dans `client/client.h`) est envoyée
   dans l'adresse de ce flux, à chaque connexion.
+- Chaque requête du client porte la clé client (`key`).
 - Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
   d'utilisateur, le temps d'inactivité, la fenêtre active, le ping mesuré et
   la charge processeur / mémoire (`cpu`, `mem`, `memtot` en Mo).

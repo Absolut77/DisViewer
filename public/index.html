@@ -20,6 +20,9 @@
             <span class="dot"></span>
             <span id="live-text">Connexion…</span>
           </div>
+          <button type="button" class="title-btn" id="logout-btn" title="Fermer la session">
+            Se déconnecter
+          </button>
         </div>
 
         <div class="app-body">
@@ -139,7 +142,7 @@
                 <div class="empty" id="empty">
                   <h2>Aucun client connecté</h2>
                   <p>Lance l’exécutable sur l’ordinateur du client :</p>
-                  <code id="cmd-example">disviewer-client -server http://…</code>
+                  <code id="cmd-example">disviewer-client -server https://…</code>
                   <p class="hint">Le client apparaîtra ici automatiquement, en statut « En attente ».</p>
                 </div>
               </section>
@@ -153,6 +156,10 @@
                   Compile <code>client/main.c</code> sur le serveur, avec l’adresse et le port
                   indiqués comme serveur par défaut, puis télécharge l’exécutable Windows.
                   Le mutex empêche deux lancements sur le même poste.
+                </p>
+                <p class="hint" id="build-security">
+                  Sécurité : connexion HTTPS (TLS) avec certificat du serveur épinglé et clé client intégrée
+                  automatiquement.
                 </p>
                 <form id="build-form" class="build-form">
                   <label>
@@ -193,6 +200,35 @@
         </div>
         </div>
       </div>
+    </div>
+
+    <!-- Connexion à la console -->
+    <div class="modal-overlay login-overlay" id="login-overlay" hidden>
+      <section class="modal login-window" role="dialog" aria-modal="true" aria-labelledby="login-title">
+        <header class="modal-head">
+          <div class="modal-title">
+            <h2 id="login-title">DisViewer — Connexion</h2>
+            <p class="modal-sub">Accès protégé par mot de passe</p>
+          </div>
+        </header>
+        <div class="modal-body">
+          <label class="modal-field" for="login-password">Mot de passe du serveur</label>
+          <input
+            id="login-password"
+            type="password"
+            class="text-input login-input"
+            autocomplete="current-password"
+          />
+          <div class="modal-actions">
+            <button type="button" id="login-btn" class="primary-btn">Se connecter</button>
+            <span class="modal-feedback" id="login-feedback"></span>
+          </div>
+          <p class="modal-hint" style="margin-top: 8px">
+            Le mot de passe est affiché dans la console au premier démarrage du serveur (ou défini par la
+            variable DISVIEWER_PASSWORD).
+          </p>
+        </div>
+      </section>
     </div>
 
     <!-- Menu contextuel des clients -->

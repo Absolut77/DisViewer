@@ -1,5 +1,45 @@
 /* Reseau : flux permanent (presence), envoi du statut, threads de fond. */
 #include "client.h"
+#include <bcrypt.h>
+
+/* TLS : le certificat du serveur est auto-signe. On autorise la poignee de
+ * main (CA inconnue, nom different), puis on verifie que l'empreinte SHA-256
+ * du certificat recu est exactement celle integree au client (TLS_PIN).
+ * Un autre certificat = connexion refusee. */
+static void tls_prepare(HINTERNET req) {
+    DWORD flags = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID;
+    if (g_client.tls) WinHttpSetOption(req, WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof flags);
+}
+
+static int tls_ok(HINTERNET req) {
+    PCCERT_CONTEXT cert = NULL;
+    DWORD size = sizeof cert;
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    unsigned char digest[32];
+    char hex[65];
+    int i, ok = 0;
+
+    if (!g_client.tls) return 1;
+    if (!TLS_PIN[0]) return 0;
+    if (!WinHttpQueryOption(req, WINHTTP_OPTION_SERVER_CERT_CONTEXT, &cert, &size) || !cert) return 0;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) == 0) {
+        if (BCryptCreateHash(alg, &hash, NULL, 0, NULL, 0, 0) == 0) {
+            if (BCryptHashData(hash, (PUCHAR)cert->pbCertEncoded, cert->cbCertEncoded, 0) == 0 &&
+                BCryptFinishHash(hash, digest, sizeof digest, 0) == 0) {
+                for (i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+                hex[64] = 0;
+                ok = _stricmp(hex, TLS_PIN) == 0;
+            }
+            BCryptDestroyHash(hash);
+        }
+        BCryptCloseAlgorithmProvider(alg, 0);
+    }
+    CertFreeCertificateContext(cert);
+    return ok;
+}
+
+#define HTTP_FLAGS (g_client.tls ? WINHTTP_FLAG_SECURE : 0)
 
 /* Numero de connexion demande / connexion etablie.
  * Interlocked* : surs entre threads (volatile ne suffit pas). */
@@ -20,8 +60,9 @@ static int build_status_path(char *out, size_t outlen, int idle, const char *cap
 
     url_encode(g_client.user, enc_user, sizeof enc_user);
     url_encode(caption ? caption : "", enc_caption, sizeof enc_caption);
-    len = snprintf(out, outlen, "/api/client/status?id=%s&user=%s&idle=%d&caption=%s&cpu=%d&mem=%lu&memtot=%lu",
-                   g_client.id, enc_user, idle, enc_caption, cpu, mem_used, mem_total);
+    len = snprintf(out, outlen,
+                   "/api/client/status?id=%s&user=%s&idle=%d&caption=%s&cpu=%d&mem=%lu&memtot=%lu&key=%s",
+                   g_client.id, enc_user, idle, enc_caption, cpu, mem_used, mem_total, CLIENT_KEY);
     if (len <= 0 || (size_t)len >= outlen) return 0;
     if (ping >= 0 && (size_t)len + 16 < outlen) {
         snprintf(out + len, outlen - (size_t)len, "&ping=%d", ping);
@@ -53,13 +94,14 @@ static int send_status(HINTERNET session, int idle, const char *caption, int pin
     conn = WinHttpConnect(session, g_client.whost, (INTERNET_PORT)g_client.port, 0);
     if (!conn) return -1;
     req = WinHttpOpenRequest(conn, L"GET", wpath, NULL, WINHTTP_NO_REFERER,
-                             WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) {
         WinHttpCloseHandle(conn);
         return -1;
     }
+    tls_prepare(req);
     if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(req, NULL)) {
+        WinHttpReceiveResponse(req, NULL) && tls_ok(req)) {
         WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                             WINHTTP_NO_HEADER_INDEX);
@@ -108,8 +150,9 @@ static void run_stream(LONG gen) {
     if (!conn) goto done;
 
     req = WinHttpOpenRequest(conn, L"GET", wpath, NULL, WINHTTP_NO_REFERER,
-                             WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) goto done;
+    tls_prepare(req);
     WinHttpAddRequestHeaders(req, L"Accept: text/event-stream\r\nCache-Control: no-cache",
                              (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
 
@@ -121,7 +164,7 @@ static void run_stream(LONG gen) {
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                         WINHTTP_NO_HEADER_INDEX);
-    if (status != 200 || current_gen() != gen) goto done;
+    if (status != 200 || current_gen() != gen || !tls_ok(req)) goto done;
 
     InterlockedExchange(&g_client.active_gen, gen);
     ui_report_status(STATUS_STANDBY);
@@ -220,9 +263,10 @@ int net_post_report(const char *kind, const char *name, const void *data, size_t
     if (!kind || !*kind) return 0;
     if (name && *name) {
         url_encode(name, enc_name, sizeof enc_name);
-        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&name=%s", g_client.id, kind, enc_name);
+        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&name=%s&key=%s", g_client.id, kind,
+                     enc_name, CLIENT_KEY);
     } else {
-        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s", g_client.id, kind);
+        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&key=%s", g_client.id, kind, CLIENT_KEY);
     }
     if (n <= 0 || (size_t)n >= sizeof path) return 0;
     if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) <= 0) return 0;
@@ -234,15 +278,16 @@ int net_post_report(const char *kind, const char *name, const void *data, size_t
     conn = WinHttpConnect(session, g_client.whost, (INTERNET_PORT)g_client.port, 0);
     if (!conn) goto done;
     req = WinHttpOpenRequest(conn, L"POST", wpath, NULL, WINHTTP_NO_REFERER,
-                             WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) goto done;
+    tls_prepare(req);
     WinHttpAddRequestHeaders(req, L"Content-Type: application/octet-stream", (DWORD)-1,
                              WINHTTP_ADDREQ_FLAG_ADD);
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, (LPVOID)data, (DWORD)len,
                             (DWORD)len, 0)) {
         goto done;
     }
-    if (!WinHttpReceiveResponse(req, NULL)) goto done;
+    if (!WinHttpReceiveResponse(req, NULL) || !tls_ok(req)) goto done;
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                         WINHTTP_NO_HEADER_INDEX);
@@ -259,6 +304,7 @@ done:
  * alloue (a liberer par l'appelant). Rend 1 si reussi. */
 int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t maxlen) {
     wchar_t wpath[2048];
+    char full[2048];
     HINTERNET session = NULL, conn = NULL, req = NULL;
     DWORD status = 0, status_size = sizeof status;
     unsigned char *buf = NULL;
@@ -267,8 +313,11 @@ int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t m
 
     *out = NULL;
     *outlen = 0;
-    if (!path || !*path || maxlen < 1 || strlen(path) >= 2000) return 0;
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 2048) <= 0) return 0;
+    if (!path || !*path || maxlen < 1) return 0;
+    /* Cle client ajoutee automatiquement a l'adresse. */
+    if (snprintf(full, sizeof full, "%s%ckey=%s", path, strchr(path, '?') ? '&' : '?', CLIENT_KEY) < 0) return 0;
+    if (strlen(full) >= 2000) return 0;
+    if (MultiByteToWideChar(CP_UTF8, 0, full, -1, wpath, 2048) <= 0) return 0;
 
     session = WinHttpOpen(L"DisViewer/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -277,10 +326,11 @@ int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t m
     conn = WinHttpConnect(session, g_client.whost, (INTERNET_PORT)g_client.port, 0);
     if (!conn) goto done;
     req = WinHttpOpenRequest(conn, L"GET", wpath, NULL, WINHTTP_NO_REFERER,
-                             WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) goto done;
+    tls_prepare(req);
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-        !WinHttpReceiveResponse(req, NULL)) {
+        !WinHttpReceiveResponse(req, NULL) || !tls_ok(req)) {
         goto done;
     }
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,

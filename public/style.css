@@ -155,6 +155,37 @@ textarea:focus-visible {
   background: #2ecc40;
 }
 
+.title-btn {
+  flex: 0 0 auto;
+  border: 1px solid #9db3cb;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #33414f;
+  font-size: 11px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.title-btn:hover {
+  border-color: #3c7fb1;
+  background: #eaf4ff;
+  color: var(--navy);
+}
+
+.login-overlay {
+  z-index: 100;
+}
+
+.login-window {
+  max-width: 420px;
+}
+
+.login-input {
+  display: block;
+  width: 100%;
+  margin-bottom: 2px;
+}
+
 /* ---------- Barre latérale gauche de navigation ---------- */
 
 .app-body {

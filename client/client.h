@@ -29,6 +29,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <winhttp.h>
+#include <wincrypt.h>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #define ARCH_NAME "amd64"
@@ -41,7 +42,7 @@
 #endif
 
 #ifndef DEFAULT_SERVER
-#define DEFAULT_SERVER "http://localhost:3000"
+#define DEFAULT_SERVER "https://localhost:3000"
 #endif
 /* Nom du mutex (une seule instance par poste). Le Builder en genere un
    a la compilation ; cette valeur est le nom par defaut. */
@@ -61,6 +62,17 @@
 #endif
 #ifndef UPDATE_E
 #define UPDATE_E ""
+#endif
+
+/* Empreinte SHA-256 (hex) du certificat TLS du serveur : le client refuse
+   tout autre certificat. Passee par le Builder. */
+#ifndef TLS_PIN
+#define TLS_PIN ""
+#endif
+
+/* Cle client du serveur : envoyee dans chaque requete du client. */
+#ifndef CLIENT_KEY
+#define CLIENT_KEY ""
 #endif
 
 #define RETRY_DELAY_SEC 2
@@ -86,6 +98,7 @@ typedef struct {
     char id[32];
     char host[256];
     int port;
+    int tls;
     char server[512];
     char user[64];
     char stream_path[1024];

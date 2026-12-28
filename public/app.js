@@ -29,6 +29,44 @@ const navButtons = document.querySelectorAll("#nav button");
 const tabs = document.querySelectorAll(".tab");
 const clientsCount = document.getElementById("clients-count");
 
+/* --- Connexion a la console --- */
+const loginOverlay = document.getElementById("login-overlay");
+const loginPassword = document.getElementById("login-password");
+const loginBtn = document.getElementById("login-btn");
+const loginFeedback = document.getElementById("login-feedback");
+const logoutBtn = document.getElementById("logout-btn");
+const nativeFetch = window.fetch.bind(window);
+let appStarted = false;
+
+function showLogin(message) {
+  if (!loginOverlay) return;
+  loginOverlay.hidden = false;
+  if (message) {
+    loginFeedback.textContent = message;
+    loginFeedback.className = "modal-feedback err";
+  }
+  setTimeout(() => loginPassword && loginPassword.focus(), 30);
+}
+
+function hideLogin() {
+  if (loginOverlay) loginOverlay.hidden = true;
+  if (loginPassword) loginPassword.value = "";
+  if (loginFeedback) {
+    loginFeedback.textContent = "";
+    loginFeedback.className = "modal-feedback";
+  }
+}
+
+/* Une reponse 401 (session expiree) rouvre la fenetre de connexion. */
+window.fetch = async (...args) => {
+  const res = await nativeFetch(...args);
+  const target = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+  if (res.status === 401 && !target.includes("/api/login") && !target.includes("/api/session")) {
+    showLogin("Session expirée. Reconnecte-toi.");
+  }
+  return res;
+};
+
 /* --- Dashboard --- */
 const statOnline = document.getElementById("stat-online");
 const statOffline = document.getElementById("stat-offline");
@@ -378,12 +416,29 @@ function connect() {
     }
   };
 
-  source.onerror = () => setLive(false, "Reconnexion…");
+  source.onerror = () => {
+    setLive(false, "Reconnexion…");
+    nativeFetch("/api/session", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!data || !data.authenticated) showLogin("Session expirée. Reconnecte-toi.");
+      })
+      .catch(() => {
+        /* serveur injoignable : EventSource réessaie */
+      });
+  };
 }
 
-connect();
-setInterval(render, 1000);
-showTab(location.hash.slice(1) || "dashboard");
+/* Démarre l'interface après la connexion (mot de passe validé). */
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  connect();
+  setInterval(render, 1000);
+  showTab(location.hash.slice(1) || "dashboard");
+  generateMutex();
+  loadSecurity();
+}
 
 /* ------------------------------------------------------------------ */
 /* Builder                                                             */
@@ -463,7 +518,7 @@ buildForm.addEventListener("submit", async (event) => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    buildFeedback.textContent = `Client compilé pour http://${host}:${port} (mutex ${mutex}). Téléchargement lancé.`;
+    buildFeedback.textContent = `Client compilé pour https://${host}:${port} (mutex ${mutex}, TLS épinglé). Téléchargement lancé.`;
   } catch {
     buildFeedback.textContent = "Serveur injoignable.";
   } finally {
@@ -471,7 +526,23 @@ buildForm.addEventListener("submit", async (event) => {
   }
 });
 
-generateMutex();
+const buildSecurity = document.getElementById("build-security");
+
+async function loadSecurity() {
+  try {
+    const res = await fetch("/api/security", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.fingerprint && buildSecurity) {
+      buildSecurity.textContent =
+        "Sécurité : connexion HTTPS (TLS), certificat du serveur épinglé (SHA-256 " +
+        data.fingerprint.slice(0, 16) +
+        "…), clé client intégrée automatiquement.";
+    }
+  } catch {
+    /* info indisponible */
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Fenêtres client flottantes, barre des tâches, message groupé        */
@@ -1767,3 +1838,78 @@ selectClear.addEventListener("click", () => {
   selectedIds.clear();
   render();
 });
+
+/* ------------------------------------------------------------------ */
+/* Connexion : mot de passe du serveur                                 */
+/* ------------------------------------------------------------------ */
+
+async function submitLogin() {
+  const password = loginPassword.value;
+  if (!password) {
+    loginFeedback.textContent = "Écris le mot de passe.";
+    loginFeedback.className = "modal-feedback err";
+    loginPassword.focus();
+    return;
+  }
+  loginBtn.disabled = true;
+  loginFeedback.textContent = "Connexion…";
+  loginFeedback.className = "modal-feedback";
+  try {
+    const res = await nativeFetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      loginFeedback.textContent = (data && data.error) || "Connexion impossible.";
+      loginFeedback.className = "modal-feedback err";
+      return;
+    }
+    if (appStarted) {
+      location.reload();
+      return;
+    }
+    hideLogin();
+    startApp();
+  } catch {
+    loginFeedback.textContent = "Serveur injoignable.";
+    loginFeedback.className = "modal-feedback err";
+  } finally {
+    loginBtn.disabled = false;
+  }
+}
+
+loginBtn.addEventListener("click", submitLogin);
+loginPassword.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    submitLogin();
+  }
+});
+
+logoutBtn.addEventListener("click", async () => {
+  try {
+    await nativeFetch("/api/logout", { method: "POST" });
+  } catch {
+    /* deja deconnecte */
+  }
+  location.reload();
+});
+
+async function checkSession() {
+  try {
+    const res = await nativeFetch("/api/session", { cache: "no-store" });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.authenticated) {
+      hideLogin();
+      startApp();
+    } else {
+      showLogin();
+    }
+  } catch {
+    showLogin("Serveur injoignable.");
+  }
+}
+
+checkSession();

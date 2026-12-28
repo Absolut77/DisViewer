@@ -1,4 +1,5 @@
 const http = require("http");
+const https = require("https");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -22,6 +23,10 @@ const DATA_DIR = path.join(__dirname, "data");
 const NOTES_FILE = path.join(DATA_DIR, "notes.json");
 const AUDIT_FILE = path.join(DATA_DIR, "audit.log");
 const UPDATE_KEY_FILE = path.join(DATA_DIR, "update-key.pem");
+const AUTH_FILE = path.join(DATA_DIR, "auth.json");
+const TLS_KEY_FILE = path.join(DATA_DIR, "tls-key.pem");
+const TLS_CERT_FILE = path.join(DATA_DIR, "tls-cert.pem");
+const SESSION_TTL_MS = 12 * 3600 * 1000;
 const UPLOAD_TTL_MS = 5 * 60 * 1000;
 const FILE_MAX_BYTES = 3 * 1024 * 1024;
 // Taille maximale d'un rapport envoye par un client (octets).
@@ -92,6 +97,231 @@ if (!updateKey) {
 const updateJwk = crypto.createPublicKey(updateKey).export({ format: "jwk" });
 const UPDATE_N = updateJwk.n;
 const UPDATE_E = updateJwk.e;
+
+/* ------------------- Certificat TLS (auto-signe) ------------------- */
+
+function derLen(n) {
+  if (n < 128) return Buffer.from([n]);
+  const bytes = [];
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n = Math.floor(n / 256);
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function der(tag, content) {
+  return Buffer.concat([Buffer.from([tag]), derLen(content.length), content]);
+}
+
+function derInt(buf) {
+  let b = Buffer.from(buf);
+  while (b.length > 1 && b[0] === 0) b = b.subarray(1);
+  if (b[0] & 0x80) b = Buffer.concat([Buffer.from([0]), b]);
+  return der(0x02, b);
+}
+
+function derSeq(...items) {
+  return der(0x30, Buffer.concat(items));
+}
+
+function derSet(...items) {
+  return der(0x31, Buffer.concat(items));
+}
+
+function derOid(bytes) {
+  return der(0x06, Buffer.from(bytes));
+}
+
+function derUtf8(s) {
+  return der(0x0c, Buffer.from(s, "utf8"));
+}
+
+function derUtcTime(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  const s =
+    `${p(d.getUTCFullYear() % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}` +
+    `${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+  return der(0x17, Buffer.from(s, "ascii"));
+}
+
+function derBitString(buf) {
+  return der(0x03, Buffer.concat([Buffer.from([0]), buf]));
+}
+
+function derBool(v) {
+  return der(0x01, Buffer.from([v ? 0xff : 0x00]));
+}
+
+function derOctet(buf) {
+  return der(0x04, buf);
+}
+
+// Cree une cle RSA 2048 et un certificat X.509 v3 auto-signe (sans dependance).
+function createSelfSignedCert() {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: "jwk" });
+  const modulus = Buffer.from(jwk.n, "base64url");
+  const exponent = Buffer.from(jwk.e, "base64url");
+  const rsaOid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+  const sha256RsaOid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+  const algId = derSeq(derOid(sha256RsaOid), der(0x05, Buffer.alloc(0)));
+  const name = derSeq(derSet(derSeq(derOid([0x55, 0x04, 0x03]), derUtf8("DisViewer"))));
+  const now = Date.now();
+  const validity = derSeq(
+    derUtcTime(new Date(now - 24 * 3600 * 1000)),
+    derUtcTime(new Date(now + 10 * 365 * 24 * 3600 * 1000))
+  );
+  const spki = derSeq(
+    derSeq(derOid(rsaOid), der(0x05, Buffer.alloc(0))),
+    derBitString(derSeq(derInt(modulus), derInt(exponent)))
+  );
+  const ext = (oid, critical, value) =>
+    derSeq(derOid(oid), ...(critical ? [derBool(true)] : []), derOctet(value));
+  const san = derSeq(der(0x82, Buffer.from("localhost", "ascii")), der(0x87, Buffer.from([127, 0, 0, 1])));
+  const extensions = derSeq(
+    ext([0x55, 0x1d, 0x13], true, derSeq()), // basicConstraints CA:FALSE
+    ext([0x55, 0x1d, 0x0f], true, der(0x03, Buffer.from([5, 0xa0]))), // keyUsage: signature + chiffrement
+    ext([0x55, 0x1d, 0x25], false, derSeq(derOid([0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01]))),
+    ext([0x55, 0x1d, 0x11], false, san)
+  );
+  const serial = crypto.randomBytes(16);
+  serial[0] &= 0x7f;
+  if (serial[0] === 0) serial[0] = 1;
+  const tbs = derSeq(
+    der(0xa0, derInt(Buffer.from([2]))),
+    derInt(serial),
+    algId,
+    name,
+    validity,
+    name,
+    spki,
+    der(0xa3, extensions)
+  );
+  const signature = crypto.sign("sha256", tbs, {
+    key: privateKey,
+    padding: crypto.constants.RSA_PKCS1_PADDING,
+  });
+  const certDer = derSeq(tbs, algId, derBitString(signature));
+  const b64 = certDer.toString("base64").replace(/(.{64})/g, "$1\n").trim();
+  const certPem = `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
+  const keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
+  const fingerprint = crypto.createHash("sha256").update(certDer).digest("hex");
+  return { keyPem, certPem, fingerprint };
+}
+
+let tlsKey;
+let tlsCert;
+let tlsFingerprint;
+try {
+  tlsKey = fs.readFileSync(TLS_KEY_FILE, "utf8");
+  tlsCert = fs.readFileSync(TLS_CERT_FILE, "utf8");
+  tlsFingerprint = crypto.createHash("sha256").update(new crypto.X509Certificate(tlsCert).raw).digest("hex");
+} catch {
+  const made = createSelfSignedCert();
+  tlsKey = made.keyPem;
+  tlsCert = made.certPem;
+  tlsFingerprint = made.fingerprint;
+  fs.writeFileSync(TLS_KEY_FILE, tlsKey, { mode: 0o600 });
+  fs.writeFileSync(TLS_CERT_FILE, tlsCert, { mode: 0o600 });
+  console.log("Certificat TLS créé dans data/tls-cert.pem");
+}
+
+/* ------------------- Mot de passe et cle client ------------------- */
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function makePassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = crypto.randomBytes(14);
+  let out = "";
+  for (let i = 0; i < 14; i++) out += chars[bytes[i] % chars.length];
+  return out;
+}
+
+let auth = { salt: "", hash: "", clientKey: "" };
+try {
+  auth = { ...auth, ...JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")) };
+} catch {
+  /* premier demarrage */
+}
+let authDirty = false;
+if (!auth.clientKey || !/^[a-f0-9]{64}$/.test(auth.clientKey)) {
+  auth.clientKey = crypto.randomBytes(32).toString("hex");
+  authDirty = true;
+}
+const envPassword = process.env.DISVIEWER_PASSWORD;
+if (envPassword) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  auth.salt = salt;
+  auth.hash = hashPassword(envPassword, salt);
+  authDirty = true;
+} else if (!auth.hash || !auth.salt) {
+  const pwd = makePassword();
+  const salt = crypto.randomBytes(16).toString("hex");
+  auth.salt = salt;
+  auth.hash = hashPassword(pwd, salt);
+  authDirty = true;
+  console.log(`Mot de passe de la console créé : ${pwd}`);
+  console.log("Note-le. Pour le changer : variable DISVIEWER_PASSWORD, ou supprime data/auth.json.");
+}
+if (authDirty) {
+  try {
+    fs.writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), { mode: 0o600 });
+  } catch {
+    /* disque indisponible */
+  }
+}
+const CLIENT_KEY = auth.clientKey;
+const sessions = new Map();
+const loginFails = new Map();
+
+function checkPassword(password) {
+  if (typeof password !== "string" || !password || !auth.hash || !auth.salt) return false;
+  const got = crypto.scryptSync(password, auth.salt, 64);
+  const want = Buffer.from(auth.hash, "hex");
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+function clientKeyOk(params) {
+  const key = params.get("key") || "";
+  if (!key || key.length !== CLIENT_KEY.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(key), Buffer.from(CLIENT_KEY));
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie || "";
+  for (const part of raw.split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+
+function sessionOk(req) {
+  const token = parseCookies(req).dv_session || "";
+  if (!token) return false;
+  const exp = sessions.get(token);
+  if (!exp) return false;
+  if (exp < Date.now()) {
+    sessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, exp] of sessions) {
+    if (exp < now) sessions.delete(token);
+  }
+  for (const [ip, fail] of loginFails) {
+    if (fail.until < now) loginFails.delete(ip);
+  }
+}, 10 * 60 * 1000).unref();
 
 function addAudit(id, action, detail, result) {
   const entry = {
@@ -463,13 +693,26 @@ function handleClientStatus(req, res, params) {
 /* ---- Interface : flux d'evenements pour les navigateurs. ---- */
 function handleDashboardStream(req, res) {
   openStream(req, res);
+  res.dvSessionToken = parseCookies(req).dv_session || "";
   dashboards.add(res);
   sendEvent(res, {
     type: "clients",
     clients: publicClients(),
     serverTime: new Date().toISOString(),
   });
-  const ping = setInterval(() => writeRaw(res, ": ping\n\n"), KEEPALIVE_MS);
+  const ping = setInterval(() => {
+    // Session expiree ou deconnectee : on ferme le flux (l'interface redemande le mot de passe).
+    if (!sessionOk(req)) {
+      clearInterval(ping);
+      try {
+        res.end();
+      } catch {
+        /* deja ferme */
+      }
+      return;
+    }
+    writeRaw(res, ": ping\n\n");
+  }, KEEPALIVE_MS);
   res.on("close", () => {
     clearInterval(ping);
     dashboards.delete(res);
@@ -503,7 +746,7 @@ function validateTarget(hostRaw, portRaw) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return { error: "Port invalide (1 à 65535)." };
   }
-  return { host, port, url: `http://${host}:${port}` };
+  return { host, port, url: `https://${host}:${port}` };
 }
 
 // Verifie le nom du mutex. Rend { mutex } ou { error }.
@@ -571,7 +814,9 @@ function writeBuildConfig(file, serverUrl, mutex) {
     `#define DEFAULT_SERVER "${serverUrl}"\n` +
       `#define DEFAULT_MUTEX "${mutex}"\n` +
       `#define UPDATE_N "${UPDATE_N}"\n` +
-      `#define UPDATE_E "${UPDATE_E}"\n`,
+      `#define UPDATE_E "${UPDATE_E}"\n` +
+      `#define TLS_PIN "${tlsFingerprint}"\n` +
+      `#define CLIENT_KEY "${CLIENT_KEY}"\n`,
     "utf8"
   );
 }
@@ -593,6 +838,7 @@ function compileArgs(cfgPath, outPath) {
     "-luser32",
     "-liphlpapi",
     "-lbcrypt",
+    "-lcrypt32",
   ];
 }
 
@@ -963,7 +1209,7 @@ function handleNotePost(req, res) {
 
 function parseServerUrl(raw) {
   const s = typeof raw === "string" ? raw.trim() : "";
-  const m = /^http:\/\/([A-Za-z0-9][A-Za-z0-9.-]*):(\d{1,5})$/.exec(s);
+  const m = /^https?:\/\/([A-Za-z0-9][A-Za-z0-9.-]*):(\d{1,5})$/.exec(s);
   if (!m) return { error: "Adresse du serveur invalide." };
   return validateTarget(m[1], Number(m[2]));
 }
@@ -1072,7 +1318,37 @@ function methodNotAllowed(res) {
   res.end("Méthode non autorisée");
 }
 
-const server = http.createServer((req, res) => {
+function requireAuth(res, message) {
+  sendJson(res, 401, { ok: false, error: message || "Non autorisé." });
+}
+
+function handleLogin(req, res) {
+  const ip = cleanIp(req.socket.remoteAddress);
+  const fail = loginFails.get(ip);
+  if (fail && fail.until > Date.now() && fail.count >= 8) {
+    return sendJson(res, 429, { ok: false, error: "Trop d'essais. Réessaie dans quelques minutes." });
+  }
+  readJsonBody(req, 2048, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
+    if (!checkPassword(body.password)) {
+      const cur = fail && fail.until > Date.now() ? fail : { count: 0, until: Date.now() + 5 * 60 * 1000 };
+      cur.count++;
+      loginFails.set(ip, cur);
+      return sendJson(res, 401, { ok: false, error: "Mot de passe incorrect." });
+    }
+    loginFails.delete(ip);
+    const token = crypto.randomBytes(32).toString("hex");
+    sessions.set(token, Date.now() + SESSION_TTL_MS);
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Set-Cookie": `dv_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    });
+    res.end(JSON.stringify({ ok: true }));
+  });
+}
+
+const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => {
   let url;
   try {
     // "//" ou une adresse tordue ferait lever new URL : on refuse proprement.
@@ -1084,6 +1360,55 @@ const server = http.createServer((req, res) => {
     return;
   }
   const pathname = url.pathname;
+
+  // ---- Connexion a la console (sans session) ----
+  if (pathname === "/api/login") {
+    if (req.method !== "POST") return methodNotAllowed(res);
+    return handleLogin(req, res);
+  }
+  if (pathname === "/api/logout") {
+    if (req.method !== "POST") return methodNotAllowed(res);
+    const token = parseCookies(req).dv_session;
+    if (token) {
+      sessions.delete(token);
+      // Ferme aussi les flux temps reel ouverts avec cette session.
+      for (const stream of dashboards) {
+        if (stream.dvSessionToken === token) {
+          try {
+            stream.end();
+          } catch {
+            /* deja ferme */
+          }
+        }
+      }
+    }
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Set-Cookie": "dv_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+    });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (pathname === "/api/session") {
+    if (req.method !== "GET") return methodNotAllowed(res);
+    return sendJson(res, 200, { ok: true, authenticated: sessionOk(req) });
+  }
+
+  // ---- Protection des routes /api ----
+  if (pathname.startsWith("/api/")) {
+    const clientRoute =
+      pathname === "/api/client/stream" ||
+      pathname === "/api/client/status" ||
+      pathname === "/api/client/download" ||
+      pathname === "/api/client/update" ||
+      (pathname === "/api/client/report" && req.method === "POST");
+    if (clientRoute) {
+      if (!clientKeyOk(url.searchParams)) return requireAuth(res, "Clé client invalide.");
+    } else if (!sessionOk(req)) {
+      return requireAuth(res, "Connexion requise.");
+    }
+  }
 
   // ---- Routes POST ----
   if (pathname === "/api/build") {
@@ -1111,6 +1436,10 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, { ok: true, mutex: generateMutex() });
     return;
   }
+  if (pathname === "/api/security") {
+    sendJson(res, 200, { ok: true, tls: true, fingerprint: tlsFingerprint });
+    return;
+  }
   if (pathname === "/api/client/stream") return handleClientStream(req, res, url.searchParams);
   if (pathname === "/api/client/status") return handleClientStatus(req, res, url.searchParams);
   if (pathname === "/api/client/report") return handleClientReportGet(req, res, url.searchParams);
@@ -1132,5 +1461,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`DisViewer démarré sur le port ${PORT}`);
+  console.log(`DisViewer démarré sur https://0.0.0.0:${PORT}`);
+  console.log(`Empreinte TLS (SHA-256) : ${tlsFingerprint}`);
 });
