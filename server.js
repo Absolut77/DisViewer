@@ -444,6 +444,12 @@ function consolePostProblem(req, pathname) {
 /* ------------------------- Geolocalisation ---------------------- */
 
 function lookupGeo(ip, onResult) {
+  // Geolocalisation desactivee par defaut : aucune requete vers un tiers
+  // sans DISVIEWER_GEO=1.
+  if (process.env.DISVIEWER_GEO !== "1") {
+    onResult({ country: "", countryCode: "" });
+    return;
+  }
   if (isPrivateIp(ip)) {
     onResult({ country: "Réseau local", countryCode: "" });
     return;
