@@ -19,10 +19,6 @@ const TAB_TITLES = {
     title: "Builder",
     sub: "Générer un nouvel exécutable client",
   },
-  settings: {
-    title: "Paramètres serveur",
-    sub: "Mot de passe de connexion des clients",
-  },
 };
 
 const liveEl = document.getElementById("live");
@@ -115,7 +111,6 @@ function showTab(name) {
   if (location.hash !== "#" + name) {
     history.replaceState(null, "", "#" + name);
   }
-  if (name === "settings") loadSettings();
 }
 
 for (const button of navButtons) {
@@ -443,6 +438,7 @@ function startApp() {
   showTab(location.hash.slice(1) || "dashboard");
   generateMutex();
   loadSecurity();
+  loadBuilderPassword();
 }
 
 /* ------------------------------------------------------------------ */
@@ -456,6 +452,8 @@ const buildBtn = document.getElementById("build-btn");
 const buildFeedback = document.getElementById("build-feedback");
 const buildMutex = document.getElementById("build-mutex");
 const mutexBtn = document.getElementById("mutex-btn");
+const buildPassword = document.getElementById("build-password");
+const passwordGen = document.getElementById("password-gen");
 
 async function generateMutex() {
   mutexBtn.disabled = true;
@@ -479,6 +477,7 @@ buildForm.addEventListener("submit", async (event) => {
   const host = buildHost.value.trim();
   const port = Number(buildPort.value);
   const mutex = buildMutex.value.trim();
+  const password = buildPassword.value.trim();
 
   if (!host) {
     buildFeedback.textContent = "Indique l’adresse du serveur.";
@@ -492,6 +491,11 @@ buildForm.addEventListener("submit", async (event) => {
     buildFeedback.textContent = "Mutex invalide : clique sur « Générer ».";
     return;
   }
+  if (!/^[A-Za-z0-9._-]{4,64}$/.test(password)) {
+    buildFeedback.textContent = "Mot de passe : 4 à 64 caractères (lettres, chiffres, . _ -).";
+    buildPassword.focus();
+    return;
+  }
 
   buildBtn.disabled = true;
   buildFeedback.textContent = "Compilation en cours…";
@@ -499,7 +503,7 @@ buildForm.addEventListener("submit", async (event) => {
     const res = await fetch("/api/build", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ host, port, mutex }),
+      body: JSON.stringify({ host, port, mutex, password }),
     });
 
     if (!res.ok) {
@@ -523,7 +527,7 @@ buildForm.addEventListener("submit", async (event) => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    buildFeedback.textContent = `Client compilé pour https://${host}:${port} (mutex ${mutex}, TLS épinglé). Téléchargement lancé.`;
+    buildFeedback.textContent = `Client compilé pour https://${host}:${port} (mutex ${mutex}, TLS épinglé, mot de passe intégré). Téléchargement lancé.`;
   } catch {
     buildFeedback.textContent = "Serveur injoignable.";
   } finally {
@@ -550,69 +554,26 @@ async function loadSecurity() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Paramètres serveur : mot de passe de connexion des clients          */
+/* Mot de passe de connexion des clients (champ du Builder)            */
 /* ------------------------------------------------------------------ */
 
-const settingsForm = document.getElementById("settings-form");
-const settingsPassword = document.getElementById("settings-password");
-const settingsBtn = document.getElementById("settings-btn");
-const settingsGen = document.getElementById("settings-gen");
-const settingsFeedback = document.getElementById("settings-feedback");
-
-function setSettingsFeedback(text, isError) {
-  if (!settingsFeedback) return;
-  settingsFeedback.textContent = text;
-  settingsFeedback.classList.toggle("err", !!isError);
-}
-
-async function loadSettings() {
+async function loadBuilderPassword() {
   try {
     const res = await fetch("/api/settings", { cache: "no-store" });
     const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok && settingsPassword) {
-      settingsPassword.value = data.password || "";
-      setSettingsFeedback("", false);
+    if (res.ok && data && data.ok && buildPassword && !buildPassword.value) {
+      buildPassword.value = data.password || "";
     }
   } catch {
     /* serveur injoignable */
   }
 }
 
-settingsGen.addEventListener("click", () => {
+passwordGen.addEventListener("click", () => {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
-  settingsPassword.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  setSettingsFeedback("Nouveau mot de passe proposé. Clique sur « Enregistrer ».", false);
-});
-
-settingsForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const password = settingsPassword.value.trim();
-  if (!password) {
-    setSettingsFeedback("Écris un mot de passe.", true);
-    settingsPassword.focus();
-    return;
-  }
-  settingsBtn.disabled = true;
-  setSettingsFeedback("Enregistrement…", false);
-  try {
-    const res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      setSettingsFeedback((data && data.error) || "Enregistrement impossible.", true);
-      return;
-    }
-    settingsPassword.value = data.password;
-    setSettingsFeedback("Mot de passe enregistré. Il sera intégré aux prochains clients compilés.", false);
-  } catch {
-    setSettingsFeedback("Serveur injoignable.", true);
-  } finally {
-    settingsBtn.disabled = false;
-  }
+  buildPassword.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  buildFeedback.textContent = "Nouveau mot de passe proposé : il sera enregistré et intégré au client à la compilation.";
 });
 
 /* ------------------------------------------------------------------ */

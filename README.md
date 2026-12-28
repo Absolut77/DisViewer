@@ -38,8 +38,9 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
   l'adresse IP est bloquée quelques minutes. Un bouton « Se déconnecter »
   ferme la session.
 - **Mot de passe de connexion des clients** : le serveur génère une valeur
-  aléatoire (`clientKey` dans `data/auth.json`), modifiable dans l'onglet
-  **Paramètres serveur**. Les requêtes des clients (`/api/client/stream`,
+  aléatoire (`clientKey` dans `data/auth.json`), modifiable dans le Builder
+  (champ « Mot de passe de connexion des clients »). Les requêtes des clients
+  (`/api/client/stream`,
   `status`, `download`, `update`, `report`) doivent la fournir (`&key=…`),
   sinon le serveur répond 401. Sans ce mot de passe, aucune autre application
   ne peut se faire passer pour un client.
@@ -52,9 +53,8 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
 - Garde `data/tls-key.pem`, `data/auth.json` et `data/update-key.pem`
   secrets. Si tu supprimes `data/auth.json`, le mot de passe de la console ET
   le mot de passe de connexion des clients sont régénérés. Si tu changes le
-  mot de passe de connexion dans **Paramètres serveur**, les clients déjà
-  installés sont refusés jusqu'à leur mise à jour ou recompilation avec le
-  Builder.
+  Builder, les clients déjà installés sont refusés jusqu'à leur mise à jour
+  ou recompilation avec le Builder.
 
 ## Dossiers
 
@@ -90,7 +90,7 @@ variable `DISVIEWER_PASSWORD` avant le premier démarrage (ou supprime
    en HTTPS par défaut à l'adresse et au port indiqués. Les sources de
    `client/` ne sont pas modifiées : l'adresse, le mutex, l'empreinte TLS du
    serveur (`TLS_PIN`) et le mot de passe de connexion (`CLIENT_PASSWORD`,
-   défini dans l'onglet Paramètres serveur) sont intégrés à la compilation.
+   saisi dans le Builder) sont intégrés à la compilation.
    Le panneau Builder affiche l'empreinte SHA-256 épinglée et rappelle que le
    mot de passe est intégré automatiquement.
    Deux clients avec le même mutex ne peuvent pas tourner en même temps
@@ -160,12 +160,11 @@ Une barre latérale à gauche, avec une icône par entrée, donne accès à troi
   fenêtre séparée : message groupé et « Reconnecter » pour tous les clients
   cochés.
 - **Builder** : création du client (adresse, port, mutex avec bouton
-  « Générer », rappel de la sécurité TLS/mot de passe de connexion,
-  compilation, téléchargement de l'exécutable Windows).
-- **Paramètres serveur** : mot de passe de connexion des clients (champ
-  « Mot de passe de connexion », bouton « Générer », bouton « Enregistrer »).
-  4 à 64 caractères : lettres, chiffres, point, tiret, souligné. Chaque
-  nouveau client compilé l'intègre automatiquement.
+  « Générer », mot de passe de connexion des clients avec bouton « Générer »,
+  rappel de la sécurité TLS/mot de passe, compilation, téléchargement de
+  l'exécutable Windows). Le mot de passe saisi (4 à 64 caractères : lettres,
+  chiffres, point, tiret, souligné) est enregistré sur le serveur au moment
+  de la compilation, puis intégré au client compilé.
 
 Au chargement, l'interface demande le mot de passe de la console (fenêtre
 « DisViewer — Connexion »). Toutes les routes `/api/*` de la console
@@ -178,12 +177,16 @@ Pages et points d'entrée :
   `GET /api/session` : connexion et session de la console.
 - `GET /api/security` : état TLS et empreinte SHA-256 du certificat.
 - `GET /api/settings` et `POST /api/settings` (`{"password": …}`) : lit et
-  enregistre le mot de passe de connexion des clients.
+  enregistre le mot de passe de connexion des clients (utilisé par le champ
+  du Builder).
 - `GET /api/events` : flux temps réel pour l'interface.
 - `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
 - `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
 - `GET /api/mutex` : génère un nom de mutex (MD5 de la date et de l'heure exacte).
-- `POST /api/build` : compile le client (`{"host": ..., "port": ..., "mutex": ...}`).
+- `POST /api/build` : compile le client
+  (`{"host": ..., "port": ..., "mutex": ..., "password": ...}`). Le mot de
+  passe est enregistré comme mot de passe de connexion des clients, puis
+  intégré à l'exécutable compilé.
 - `POST /api/client/command` : met un ordre en attente pour un ou plusieurs
   clients connectés ; réponse `{"ok": true, "sent": [...], "offline": [...]}`.
   Chaque client reçoit l'ordre dans la réponse de son prochain statut
@@ -239,7 +242,7 @@ Cette ligne de commande manuelle ne définit ni `TLS_PIN` ni
 `CLIENT_PASSWORD` : le client ainsi compilé est refusé par le serveur
 sécurisé (401). Pour un client utilisable, passe par le Builder, ou ajoute
 les deux `-D` (`-DTLS_PIN=\"…\" -DCLIENT_PASSWORD=\"…\"`, valeurs lues
-dans la console et dans l'onglet Paramètres serveur).
+dans la console et dans le champ du Builder).
 
 Le client vérifie le certificat du serveur : il accepte la poignée de main
 (auto-signée) puis compare l'empreinte SHA-256 du certificat reçu avec

@@ -864,7 +864,7 @@ function compileArgs(cfgPath, outPath) {
   ];
 }
 
-// POST /api/build { host, port, mutex } -> renvoie l'executable Windows compile.
+// POST /api/build { host, port, mutex, password } -> renvoie l'executable Windows compile.
 function handleBuild(req, res) {
   readJsonBody(req, 4096, (err, body) => {
     if (err) return sendJson(res, 400, { ok: false, error: "Requête invalide." });
@@ -874,6 +874,15 @@ function handleBuild(req, res) {
 
     const mutexCheck = validateMutex(body.mutex);
     if (mutexCheck.error) return sendJson(res, 400, { ok: false, error: mutexCheck.error });
+
+    // Mot de passe de connexion des clients : enregistre si besoin, integre au client compile.
+    const beforeKey = CLIENT_KEY;
+    const pwdCheck = setClientPassword(body.password);
+    if (pwdCheck.error) return sendJson(res, 400, { ok: false, error: pwdCheck.error });
+    if (pwdCheck.password !== beforeKey) {
+      addAudit("server", "settings", "mot de passe de connexion des clients modifié", "ok");
+      console.log("Mot de passe de connexion des clients modifié.");
+    }
 
     const gcc = findCompiler();
     if (!gcc) {
