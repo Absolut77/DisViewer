@@ -911,6 +911,38 @@ static void handle_service(const char *name, const char *op) {
     CloseServiceHandle(scm);
 }
 
+/* Dossiers systeme proteges : leur suppression est toujours refusee.
+ * Rend 1 si path (UTF-8) est un de ces dossiers ou se trouve dedans. */
+static int is_protected_path(const char *path) {
+    static const wchar_t *const roots[] = {
+        L"\\Windows", L"\\Program Files", L"\\Program Files (x86)", L"\\Users", L"\\ProgramData",
+    };
+    wchar_t wpath[1024];
+    wchar_t full[1024];
+    DWORD n;
+    size_t i, wlen, rlen;
+    const char *p = path;
+
+    /* Prefixe \\?\ (chemin long) : on l'enleve avant normalisation. */
+    if (p[0] == '\\' && p[1] == '\\' && p[2] == '?' && p[3] == '\\') p += 4;
+    to_wide(p, wpath, 1024);
+    n = GetFullPathNameW(wpath, 1024, full, NULL);
+    if (n == 0 || n >= 1024) return 1; /* chemin illisible : on refuse par prudence */
+    wlen = wcslen(full);
+    while (wlen > 0 && (full[wlen - 1] == L'\\' || full[wlen - 1] == L'/')) full[--wlen] = 0;
+    /* Lettre de lecteur + ":" + "\" */
+    if (wlen < 3 || full[1] != L':' || full[2] != L'\\') return 0;
+    wlen -= 2;
+    for (i = 0; i < sizeof roots / sizeof roots[0]; i++) {
+        rlen = wcslen(roots[i]);
+        if (wlen >= rlen && _wcsnicmp(full + 2, roots[i], rlen) == 0 &&
+            (wlen == rlen || full[2 + rlen] == L'\\')) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void handle_filedel(const char *path) {
     wchar_t wpath[1024];
     DWORD attr;
@@ -921,6 +953,10 @@ static void handle_filedel(const char *path) {
     /* Pas de racine de disque, pas de joker. */
     if (len < 4 || strchr(path, '*') || strchr(path, '?')) {
         notify("Suppression refusée : chemin invalide.");
+        return;
+    }
+    if (is_protected_path(path)) {
+        notify("Suppression refusée : dossier système.");
         return;
     }
     if (!consent_manage()) return;
