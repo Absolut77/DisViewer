@@ -854,17 +854,9 @@ function validateMutex(raw) {
   return { mutex };
 }
 
-// Genere un nom de mutex : MD5 de la date et de l'heure exacte (millisecondes).
-let lastMutexTime = 0;
+// Genere un nom de mutex imprevisible (32 caracteres hexadecimaux).
 function generateMutex() {
-  const t = Math.max(Date.now(), lastMutexTime + 1);
-  lastMutexTime = t;
-  const d = new Date(t);
-  const p = (n, w = 2) => String(n).padStart(w, "0");
-  const stamp =
-    `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ` +
-    `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
-  return crypto.createHash("md5").update(stamp).digest("hex");
+  return crypto.randomBytes(16).toString("hex");
 }
 
 function sendJson(res, status, payload) {
