@@ -39,6 +39,17 @@ static int tls_ok(HINTERNET req) {
     return ok;
 }
 
+/* Mot de passe de connexion envoye dans l'en-tete X-Client-Key (pas dans l'URL). */
+static void add_key_header(HINTERNET req) {
+    wchar_t wkey[128];
+    wchar_t hdr[160];
+
+    if (!CLIENT_PASSWORD[0]) return;
+    to_wide(CLIENT_PASSWORD, wkey, 128);
+    swprintf(hdr, 160, L"X-Client-Key: %ls", wkey);
+    WinHttpAddRequestHeaders(req, hdr, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+}
+
 #define HTTP_FLAGS (g_client.tls ? WINHTTP_FLAG_SECURE : 0)
 
 /* Numero de connexion demande / connexion etablie.
@@ -61,8 +72,8 @@ static int build_status_path(char *out, size_t outlen, int idle, const char *cap
     url_encode(g_client.user, enc_user, sizeof enc_user);
     url_encode(caption ? caption : "", enc_caption, sizeof enc_caption);
     len = snprintf(out, outlen,
-                   "/api/client/status?id=%s&user=%s&idle=%d&caption=%s&cpu=%d&mem=%lu&memtot=%lu&key=%s",
-                   g_client.id, enc_user, idle, enc_caption, cpu, mem_used, mem_total, CLIENT_PASSWORD);
+                   "/api/client/status?id=%s&user=%s&idle=%d&caption=%s&cpu=%d&mem=%lu&memtot=%lu",
+                   g_client.id, enc_user, idle, enc_caption, cpu, mem_used, mem_total);
     if (len <= 0 || (size_t)len >= outlen) return 0;
     if (ping >= 0 && (size_t)len + 16 < outlen) {
         snprintf(out + len, outlen - (size_t)len, "&ping=%d", ping);
@@ -100,6 +111,7 @@ static int send_status(HINTERNET session, int idle, const char *caption, int pin
         return -1;
     }
     tls_prepare(req);
+    add_key_header(req);
     if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(req, NULL) && tls_ok(req)) {
         WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -153,6 +165,7 @@ static void run_stream(LONG gen) {
                              WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) goto done;
     tls_prepare(req);
+    add_key_header(req);
     WinHttpAddRequestHeaders(req, L"Accept: text/event-stream\r\nCache-Control: no-cache",
                              (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
 
@@ -263,10 +276,10 @@ int net_post_report(const char *kind, const char *name, const void *data, size_t
     if (!kind || !*kind) return 0;
     if (name && *name) {
         url_encode(name, enc_name, sizeof enc_name);
-        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&name=%s&key=%s", g_client.id, kind,
-                     enc_name, CLIENT_PASSWORD);
+        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&name=%s", g_client.id, kind,
+                     enc_name);
     } else {
-        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s&key=%s", g_client.id, kind, CLIENT_PASSWORD);
+        n = snprintf(path, sizeof path, "/api/client/report?id=%s&kind=%s", g_client.id, kind);
     }
     if (n <= 0 || (size_t)n >= sizeof path) return 0;
     if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) <= 0) return 0;
@@ -281,6 +294,7 @@ int net_post_report(const char *kind, const char *name, const void *data, size_t
                              WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) goto done;
     tls_prepare(req);
+    add_key_header(req);
     WinHttpAddRequestHeaders(req, L"Content-Type: application/octet-stream", (DWORD)-1,
                              WINHTTP_ADDREQ_FLAG_ADD);
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, (LPVOID)data, (DWORD)len,
@@ -304,7 +318,6 @@ done:
  * alloue (a liberer par l'appelant). Rend 1 si reussi. */
 int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t maxlen) {
     wchar_t wpath[2048];
-    char full[2048];
     HINTERNET session = NULL, conn = NULL, req = NULL;
     DWORD status = 0, status_size = sizeof status;
     unsigned char *buf = NULL;
@@ -314,10 +327,9 @@ int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t m
     *out = NULL;
     *outlen = 0;
     if (!path || !*path || maxlen < 1) return 0;
-    /* Cle client ajoutee automatiquement a l'adresse. */
-    if (snprintf(full, sizeof full, "%s%ckey=%s", path, strchr(path, '?') ? '&' : '?', CLIENT_PASSWORD) < 0) return 0;
-    if (strlen(full) >= 2000) return 0;
-    if (MultiByteToWideChar(CP_UTF8, 0, full, -1, wpath, 2048) <= 0) return 0;
+    /* Cle client envoyee dans l'en-tete X-Client-Key (ajoute plus bas). */
+    if (strlen(path) >= 2000) return 0;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 2048) <= 0) return 0;
 
     session = WinHttpOpen(L"DisViewer/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -329,6 +341,7 @@ int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t m
                              WINHTTP_DEFAULT_ACCEPT_TYPES, HTTP_FLAGS);
     if (!req) goto done;
     tls_prepare(req);
+    add_key_header(req);
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req, NULL) || !tls_ok(req)) {
         goto done;

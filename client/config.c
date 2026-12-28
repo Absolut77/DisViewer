@@ -108,8 +108,8 @@ int client_init(const Options *o) {
     url_encode(os_name, enc_os, sizeof enc_os);
     url_encode(APP_VERSION, enc_ver, sizeof enc_ver);
     snprintf(g_client.stream_path, sizeof g_client.stream_path,
-             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s&ver=%s&key=%s",
-             g_client.id, enc_name, enc_os, ARCH_NAME, enc_ver, CLIENT_PASSWORD);
+             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s&ver=%s",
+             g_client.id, enc_name, enc_os, ARCH_NAME, enc_ver);
 
     g_client.w_name[0] = 0;
     if (o->name && *o->name) {

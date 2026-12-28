@@ -70,7 +70,8 @@
 #define TLS_PIN ""
 #endif
 
-/* Mot de passe de connexion au serveur : envoye dans chaque requete du client.
+/* Mot de passe de connexion au serveur : envoye dans l'en-tete HTTP
+   X-Client-Key de chaque requete du client (jamais dans l'URL).
    Defini dans l'onglet Parametres et integre a la compilation par le Builder. */
 #ifndef CLIENT_PASSWORD
 #define CLIENT_PASSWORD ""
