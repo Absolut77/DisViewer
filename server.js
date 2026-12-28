@@ -378,6 +378,67 @@ function consoleAllowed(req) {
   return CONSOLE_ALLOW.has(cleanIp(req.socket.remoteAddress));
 }
 
+// POST de la console soumis au controle anti-CSRF (Origine + Hote).
+const CONSOLE_JSON_POST_ROUTES = new Set([
+  "/api/build",
+  "/api/client/command",
+  "/api/client/note",
+  "/api/settings",
+]);
+// Envoi de fichier : le navigateur envoie un corps binaire brut.
+const CONSOLE_BINARY_POST_ROUTES = new Set(["/api/client/fileput"]);
+
+// Noms d'hote acceptes dans l'en-tete Host (machine locale + IP autorisees).
+function allowedConsoleHosts() {
+  const hosts = new Set(["localhost", "127.0.0.1"]);
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const info of list || []) {
+      const ip = cleanIp(info && info.address);
+      if (ip) hosts.add(ip.toLowerCase());
+    }
+  }
+  for (const ip of CONSOLE_ALLOW) hosts.add(ip.toLowerCase());
+  return hosts;
+}
+
+// "127.0.0.1:3443" -> "127.0.0.1" ; "[::1]:3443" -> "::1" ; "localhost" -> "localhost".
+function hostHeaderName(raw) {
+  const host = String(raw || "").trim().toLowerCase();
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    return end > 0 ? host.slice(1, end) : host;
+  }
+  const first = host.indexOf(":");
+  if (first > 0 && first === host.lastIndexOf(":")) return host.slice(0, first);
+  return host;
+}
+
+// Rend null si la requete est acceptable, sinon { status, error }.
+function consolePostProblem(req, pathname) {
+  if (req.method !== "POST") return null;
+  const isJson = CONSOLE_JSON_POST_ROUTES.has(pathname);
+  const isBinary = CONSOLE_BINARY_POST_ROUTES.has(pathname);
+  if (!isJson && !isBinary) return null;
+
+  const ctype = String(req.headers["content-type"] || "").toLowerCase();
+  const typeOk = isJson
+    ? ctype.startsWith("application/json")
+    : ctype.startsWith("application/octet-stream") || ctype.startsWith("application/json");
+  if (!typeOk) return { status: 415, error: "Content-Type JSON requis." };
+
+  const hostRaw = String(req.headers.host || "").toLowerCase();
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin.toLowerCase() : "";
+  if (origin && origin !== "https://" + hostRaw) {
+    return { status: 403, error: "Origine refusée." };
+  }
+  const hname = cleanIp(hostHeaderName(hostRaw));
+  if (!allowedConsoleHosts().has(hname)) {
+    return { status: 403, error: "Hôte refusé." };
+  }
+  return null;
+}
+
 /* ------------------------- Geolocalisation ---------------------- */
 
 function lookupGeo(ip, onResult) {
@@ -1323,6 +1384,12 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
     res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Accès console refusé.");
     return;
+  }
+
+  // ---- Controle anti-CSRF des POST de la console ----
+  const postProblem = consolePostProblem(req, pathname);
+  if (postProblem) {
+    return sendJson(res, postProblem.status, { ok: false, error: postProblem.error });
   }
 
   // ---- Parametres serveur (mot de passe de connexion des clients) ----
