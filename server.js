@@ -352,6 +352,32 @@ function isPrivateIp(ip) {
   return false;
 }
 
+/* ---------------- Acces console (sans mot de passe) ---------------- */
+
+// Adresses autorisees pour la console (pages et routes d'administration).
+// Les routes des clients restent ouvertes au reseau (mot de passe client).
+const CONSOLE_ALLOW = new Set(
+  String(process.env.CONSOLE_ALLOW || "127.0.0.1,::1")
+    .split(",")
+    .map((s) => cleanIp(s.trim()))
+    .filter(Boolean)
+);
+
+// Routes utilisees par les clients executables (ouvertes au reseau).
+function isClientRoute(pathname, method) {
+  return (
+    pathname === "/api/client/stream" ||
+    pathname === "/api/client/status" ||
+    pathname === "/api/client/download" ||
+    pathname === "/api/client/update" ||
+    (pathname === "/api/client/report" && method === "POST")
+  );
+}
+
+function consoleAllowed(req) {
+  return CONSOLE_ALLOW.has(cleanIp(req.socket.remoteAddress));
+}
+
 /* ------------------------- Geolocalisation ---------------------- */
 
 function lookupGeo(ip, onResult) {
@@ -1285,16 +1311,18 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
   const pathname = url.pathname;
 
   // ---- Routes des clients : mot de passe de connexion obligatoire ----
-  if (pathname.startsWith("/api/")) {
-    const clientRoute =
-      pathname === "/api/client/stream" ||
-      pathname === "/api/client/status" ||
-      pathname === "/api/client/download" ||
-      pathname === "/api/client/update" ||
-      (pathname === "/api/client/report" && req.method === "POST");
-    if (clientRoute && !clientKeyOk(url.searchParams)) {
+  // ---- Console (sans mot de passe) : reservee aux adresses autorisees ----
+  if (isClientRoute(pathname, req.method)) {
+    if (!clientKeyOk(url.searchParams)) {
       return requireAuth(res, "Mot de passe client invalide.");
     }
+  } else if (!consoleAllowed(req)) {
+    if (pathname.startsWith("/api/")) {
+      return sendJson(res, 403, { ok: false, error: "Accès console refusé." });
+    }
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Accès console refusé.");
+    return;
   }
 
   // ---- Parametres serveur (mot de passe de connexion des clients) ----
@@ -1368,4 +1396,7 @@ const server = https.createServer({ key: tlsKey, cert: tlsCert }, (req, res) => 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`DisViewer démarré sur https://0.0.0.0:${PORT}`);
   console.log(`Empreinte TLS (SHA-256) : ${tlsFingerprint}`);
+  console.log(
+    `Console sans mot de passe, réservée à : ${[...CONSOLE_ALLOW].join(", ")} (variable CONSOLE_ALLOW)`
+  );
 });
