@@ -164,11 +164,10 @@
                       <input
                         id="build-password"
                         type="text"
-                        placeholder="4 à 64 caractères"
+                        placeholder="•••••••• (défini)"
                         autocomplete="off"
                         spellcheck="false"
                         maxlength="64"
-                        required
                       />
                       <button type="button" id="password-gen" class="ghost-btn">Générer</button>
                     </div>
@@ -176,6 +175,11 @@
                   <button type="submit" id="build-btn">Compiler le client</button>
                 </form>
                 <p class="feedback" id="build-feedback"></p>
+                <p class="hint">
+                  Le mot de passe existant n’est jamais affiché. Laisse le champ vide pour réutiliser
+                  celui saisi dans cette session (Paramètres ou Builder) ; saisis-en un nouveau pour le
+                  changer : il sera enregistré et intégré au client.
+                </p>
               </section>
             </section>
 
@@ -194,12 +198,14 @@
                     <input
                       id="settings-password"
                       type="text"
+                      placeholder="•••••••• (défini)"
                       autocomplete="off"
                       spellcheck="false"
                       maxlength="64"
                       required
                     />
                   </label>
+                  <p class="hint" id="settings-state"></p>
                   <button type="submit" id="settings-btn">Enregistrer</button>
                   <button type="button" id="settings-gen" class="ghost-btn">Générer</button>
                 </form>

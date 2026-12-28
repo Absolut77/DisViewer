@@ -369,6 +369,9 @@ const buildMutex = document.getElementById("build-mutex");
 const mutexBtn = document.getElementById("mutex-btn");
 const buildPassword = document.getElementById("build-password");
 const passwordGen = document.getElementById("password-gen");
+/* Mot de passe saisi dans cette session (jamais enregistré dans le navigateur).
+ * Il permet au Builder de compiler sans réafficher le mot de passe du serveur. */
+let sessionClientPassword = "";
 
 async function generateMutex() {
   mutexBtn.disabled = true;
@@ -392,7 +395,8 @@ buildForm.addEventListener("submit", async (event) => {
   const host = buildHost.value.trim();
   const port = Number(buildPort.value);
   const mutex = buildMutex.value.trim();
-  const password = buildPassword.value.trim();
+  const typedPassword = buildPassword.value.trim();
+  const password = typedPassword || sessionClientPassword;
 
   if (!host) {
     buildFeedback.textContent = "Indique l’adresse du serveur.";
@@ -404,6 +408,13 @@ buildForm.addEventListener("submit", async (event) => {
   }
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(mutex)) {
     buildFeedback.textContent = "Mutex invalide : clique sur « Générer ».";
+    return;
+  }
+  if (!password) {
+    buildFeedback.textContent =
+      "Saisis le mot de passe de connexion des clients (ou définis-le dans Paramètres). " +
+      "Pour le changer, saisis-en un nouveau : il sera enregistré et intégré au client.";
+    buildPassword.focus();
     return;
   }
   if (!/^[A-Za-z0-9._-]{4,64}$/.test(password)) {
@@ -442,6 +453,9 @@ buildForm.addEventListener("submit", async (event) => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    sessionClientPassword = password;
+    buildPassword.value = "";
+    buildPassword.placeholder = "•••••••• (défini)";
     buildFeedback.textContent = `Client compilé pour https://${host}:${port} (mutex ${mutex}, TLS épinglé, mot de passe intégré). Téléchargement lancé.`;
   } catch {
     buildFeedback.textContent = "Serveur injoignable.";
@@ -476,8 +490,10 @@ async function loadBuilderPassword() {
   try {
     const res = await fetch("/api/settings", { cache: "no-store" });
     const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok && buildPassword && !buildPassword.value) {
-      buildPassword.value = data.password || "";
+    if (res.ok && data && data.ok && buildPassword) {
+      /* Le mot de passe du serveur n'est jamais renvoyé ni affiché. */
+      buildPassword.value = "";
+      buildPassword.placeholder = data.hasPassword ? "•••••••• (défini)" : "Aucun mot de passe défini";
     }
   } catch {
     /* serveur injoignable */
@@ -1795,6 +1811,15 @@ const settingsPassword = document.getElementById("settings-password");
 const settingsBtn = document.getElementById("settings-btn");
 const settingsGen = document.getElementById("settings-gen");
 const settingsFeedback = document.getElementById("settings-feedback");
+const settingsState = document.getElementById("settings-state");
+
+function setSettingsState(hasPassword) {
+  if (settingsState) {
+    settingsState.textContent = hasPassword
+      ? "Un mot de passe est déjà défini sur le serveur. Saisis-en un nouveau pour le changer."
+      : "Aucun mot de passe défini. Saisis-en un pour que les clients puissent se connecter.";
+  }
+}
 
 function setSettingsFeedback(text, isError) {
   if (!settingsFeedback) return;
@@ -1807,7 +1832,11 @@ async function loadSettings() {
     const res = await fetch("/api/settings", { cache: "no-store" });
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok && settingsPassword) {
-      settingsPassword.value = data.password || "";
+      /* Le mot de passe du serveur n'est jamais renvoyé ni affiché. */
+      settingsPassword.value = "";
+      const has = !!data.hasPassword;
+      settingsPassword.placeholder = has ? "•••••••• (défini)" : "Aucun mot de passe défini";
+      setSettingsState(has);
       setSettingsFeedback("", false);
     }
   } catch {
@@ -1843,8 +1872,10 @@ settingsForm.addEventListener("submit", async (event) => {
       setSettingsFeedback((data && data.error) || "Enregistrement impossible.", true);
       return;
     }
-    settingsPassword.value = data.password;
-    buildPassword.value = data.password;
+    sessionClientPassword = password;
+    settingsPassword.value = "";
+    settingsPassword.placeholder = "•••••••• (défini)";
+    setSettingsState(true);
     setSettingsFeedback(
       "Mot de passe enregistré. Il sera intégré aux prochains clients compilés dans le Builder.",
       false
