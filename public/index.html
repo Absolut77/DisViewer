@@ -11,11 +11,41 @@
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
+    <!-- Page de connexion (mot de passe + code TOTP) -->
+    <div class="login-screen" id="login-screen" hidden>
+      <form class="login-card" id="login-form" autocomplete="off">
+        <div class="login-logo" aria-hidden="true">D</div>
+        <h1>DisViewer — Console de gestion</h1>
+        <p class="hint">
+          Connexion réservée aux comptes autorisés. Mot de passe et code TOTP (application
+          d’authentification) obligatoires.
+        </p>
+        <label>
+          <span>Identifiant</span>
+          <input id="login-username" type="text" maxlength="32" autocomplete="username" spellcheck="false" placeholder="admin" />
+        </label>
+        <label>
+          <span>Mot de passe</span>
+          <input id="login-password" type="password" maxlength="256" autocomplete="current-password" required />
+        </label>
+        <label>
+          <span>Code TOTP (6 chiffres)</span>
+          <input id="login-totp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required />
+        </label>
+        <button type="submit" id="login-btn">Se connecter</button>
+        <p class="feedback" id="login-feedback"></p>
+      </form>
+    </div>
+
     <div class="desktop">
       <div class="app">
         <div class="app-titlebar">
           <span class="app-icon" aria-hidden="true">D</span>
           <span class="app-title">DisViewer — Console de gestion</span>
+          <div class="user-box">
+            <span id="user-label"></span>
+            <button type="button" id="logout-btn" class="ghost-btn">Déconnexion</button>
+          </div>
           <div class="live" id="live">
             <span class="dot"></span>
             <span id="live-text">Connexion…</span>
@@ -119,14 +149,13 @@
               <section class="panel build-panel">
                 <h2>Créer un client</h2>
                 <p class="hint">
-                  Compile <code>client/main.c</code> sur le serveur, avec l’adresse et le port
-                  indiqués comme serveur par défaut, puis télécharge l’exécutable Windows.
-                  Le mutex empêche deux lancements sur le même poste. Le mot de passe de connexion
-                  saisi ci-dessous est enregistré sur le serveur et intégré au client compilé.
+                  Compile l’agent Windows (service) avec l’adresse et le port indiqués comme serveur
+                  par défaut, l’empreinte TLS du serveur et la clé publique de mise à jour. Aucun mot
+                  de passe partagé n’est intégré : chaque poste s’enrôle avec un jeton à usage unique.
                 </p>
                 <p class="hint" id="build-security">
-                  Sécurité : connexion HTTPS (TLS) avec certificat du serveur épinglé et mot de passe de
-                  connexion intégré automatiquement.
+                  Sécurité : HTTPS (TLS) épinglé, authentification mutuelle par certificat client,
+                  enrôlement par jeton à usage unique.
                 </p>
                 <form id="build-form" class="build-form">
                   <label>
@@ -141,7 +170,7 @@
                   </label>
                   <label class="port">
                     <span>Port</span>
-                    <input id="build-port" type="number" min="1" max="65535" value="3000" required />
+                    <input id="build-port" type="number" min="1" max="65535" value="443" required />
                   </label>
                   <div class="mutex-field">
                     <label for="build-mutex">Mutex (une seule instance par poste)</label>
@@ -158,27 +187,12 @@
                       <button type="button" id="mutex-btn" class="ghost-btn">Générer</button>
                     </div>
                   </div>
-                  <div class="mutex-field">
-                    <label for="build-password">Mot de passe de connexion des clients</label>
-                    <div class="mutex-row">
-                      <input
-                        id="build-password"
-                        type="text"
-                        placeholder="•••••••• (défini)"
-                        autocomplete="off"
-                        spellcheck="false"
-                        maxlength="64"
-                      />
-                      <button type="button" id="password-gen" class="ghost-btn">Générer</button>
-                    </div>
-                  </div>
                   <button type="submit" id="build-btn">Compiler le client</button>
                 </form>
                 <p class="feedback" id="build-feedback"></p>
                 <p class="hint">
-                  Le mot de passe existant n’est jamais affiché. Laisse le champ vide pour réutiliser
-                  celui saisi dans cette session (Paramètres ou Builder) ; saisis-en un nouveau pour le
-                  changer : il sera enregistré et intégré au client.
+                  Après compilation : <code>disviewer-agent.exe -enroll -server https://… -token JETON</code>,
+                  puis <code>disviewer-agent.exe -install</code> sur le poste (administrateur).
                 </p>
               </section>
             </section>
@@ -186,35 +200,92 @@
             <!-- Onglet Paramètres -->
             <section class="tab" id="tab-settings">
               <section class="panel settings-panel">
-                <h2>Paramètres</h2>
+                <h2>Politique et sécurité</h2>
                 <p class="hint">
-                  Mot de passe que les clients doivent utiliser pour se connecter au serveur. Il est
-                  enregistré sur le serveur et intégré automatiquement à chaque client compilé dans le
-                  Builder.
+                  Le consentement local est <strong>visible</strong> par défaut : un bandeau avec un bouton
+                  « Arrêter l’action » s’affiche sur le poste pour chaque action sensible. Le mode
+                  <strong>silencieux</strong> supprime ce bandeau et le bouton d’arrêt local : toute action
+                  reste journalisée sur le serveur et sur le poste, mais la personne au poste ne la voit pas.
+                  Il exige une confirmation explicite.
                 </p>
-                <form id="settings-form" class="build-form">
+                <form id="policy-form" class="build-form">
                   <label>
-                    <span>Mot de passe de connexion des clients</span>
-                    <input
-                      id="settings-password"
-                      type="text"
-                      placeholder="•••••••• (défini)"
-                      autocomplete="off"
-                      spellcheck="false"
-                      maxlength="64"
-                      required
-                    />
+                    <span>Consentement local</span>
+                    <select id="policy-consent">
+                      <option value="visible">visible (bandeau + bouton Arrêter l’action)</option>
+                      <option value="silent">silencieux (politique explicite, sans bandeau)</option>
+                    </select>
                   </label>
-                  <p class="hint" id="settings-state"></p>
-                  <button type="submit" id="settings-btn">Enregistrer</button>
-                  <button type="button" id="settings-gen" class="ghost-btn">Générer</button>
+                  <label id="policy-silent-row" hidden>
+                    <span>Confirmation du mode silencieux</span>
+                    <span class="checkline">
+                      <input type="checkbox" id="policy-silent-confirm" />
+                      Je confirme que la politique silencieuse est autorisée sur ce parc.
+                    </span>
+                  </label>
+                  <div class="mutex-row">
+                    <label class="port">
+                      <span>Version minimale imposée</span>
+                      <input id="policy-min" type="text" placeholder="2.0.0" maxlength="16" spellcheck="false" required />
+                    </label>
+                    <label class="port">
+                      <span>Version proposée aux agents</span>
+                      <input id="policy-version" type="text" placeholder="2.0.0" maxlength="16" spellcheck="false" required />
+                    </label>
+                  </div>
+                  <button type="submit" id="policy-btn">Enregistrer la politique</button>
                 </form>
-                <p class="feedback" id="settings-feedback"></p>
+                <p class="feedback" id="policy-feedback"></p>
+              </section>
+
+              <section class="panel settings-panel">
+                <h2>Enrôlement des postes</h2>
                 <p class="hint">
-                  4 à 64 caractères : lettres, chiffres, point, tiret, souligné. Après un changement,
-                  les clients déjà installés sont refusés jusqu'à leur mise à jour ou recompilation avec
-                  le Builder.
+                  Jeton à usage unique, valable 1 heure. Remettez-le à l’installation pour
+                  <code>disviewer-agent.exe -enroll -server https://… -token JETON</code>.
+                  Alternative : déployer le certificat et la clé par GPO/Intune (voir SECURITY.md).
                 </p>
+                <button type="button" id="enroll-token-btn" class="primary-btn">Générer un jeton d’enrôlement</button>
+                <p class="feedback" id="enroll-token-out"></p>
+              </section>
+
+              <section class="panel settings-panel">
+                <h2>Utilisateurs et rôles</h2>
+                <p class="hint">
+                  admin : tout — opérateur : actions sans gestion des utilisateurs — lecteur : lecture seule.
+                  Le code TOTP est chiffré avec le mot de passe du compte.
+                </p>
+                <form id="user-form" class="build-form">
+                  <div class="mutex-row">
+                    <label class="port">
+                      <span>Identifiant</span>
+                      <input id="user-name" type="text" maxlength="32" autocomplete="off" spellcheck="false" required />
+                    </label>
+                    <label class="port">
+                      <span>Mot de passe (10 caractères min.)</span>
+                      <input id="user-password" type="password" maxlength="256" autocomplete="new-password" />
+                    </label>
+                    <label class="port">
+                      <span>Rôle</span>
+                      <select id="user-role">
+                        <option value="reader">lecteur</option>
+                        <option value="operator">opérateur</option>
+                        <option value="admin">admin</option>
+                      </select>
+                    </label>
+                  </div>
+                  <button type="submit" id="user-btn">Créer / modifier</button>
+                </form>
+                <p class="feedback" id="user-feedback"></p>
+                <p class="hint" id="user-secret" hidden></p>
+                <ul class="audit-list" id="users-list"></ul>
+              </section>
+
+              <section class="panel settings-panel">
+                <h2>Audit</h2>
+                <p class="hint">Le journal d’audit est chaîné par hash SHA-256 et n’est jamais supprimé (rotation par fichiers).</p>
+                <button type="button" id="audit-verify-btn" class="ghost-btn">Vérifier l’intégrité de l’audit</button>
+                <p class="feedback" id="audit-verify-out"></p>
               </section>
             </section>
           </main>
@@ -259,6 +330,7 @@
         <div class="win-toolbar">
           <button type="button" class="ghost-btn" data-role="reconnect">Reconnecter</button>
           <button type="button" class="ghost-btn" data-role="update">Mettre à jour</button>
+          <button type="button" class="ghost-btn" data-role="revoke">Révoquer le poste</button>
         </div>
 
         <div class="win-body">
@@ -282,7 +354,7 @@
                 <div class="modal-section">
                   <h3>Message</h3>
                   <p class="modal-hint">
-                    Envoie un message : il s’affiche dans une boîte de dialogue sur chaque poste client.
+                    Envoie un message : il s’affiche sur chaque poste (au prochain check-in, 2 à 5 minutes).
                   </p>
                   <label class="modal-field">Message</label>
                   <textarea
@@ -324,7 +396,7 @@
               <section class="pane" data-pane="processus">
                 <div class="pane-bar">
                   <span class="modal-hint inline">
-                    Liste des processus en cours. « Terminer » arrête un processus après accord de la personne au poste.
+                    Liste des processus en cours. « Terminer » arrête un processus (bandeau « Arrêter l’action » si la politique est visible).
                   </span>
                   <button type="button" class="ghost-btn" data-collect="procs" data-fb="fbProcs">Actualiser</button>
                 </div>
@@ -342,7 +414,7 @@
               <section class="pane" data-pane="services">
                 <div class="pane-bar">
                   <span class="modal-hint inline">
-                    Services Windows et leur état. Démarrer ou arrêter un service demande l’accord de la personne au poste.
+                    Services Windows et leur état. Démarrer ou arrêter un service affiche le bandeau « Arrêter l’action » si la politique est visible.
                   </span>
                   <button type="button" class="ghost-btn" data-collect="svc" data-fb="fbSvc">Actualiser</button>
                 </div>
@@ -360,7 +432,7 @@
               <section class="pane" data-pane="demarrage">
                 <div class="pane-bar">
                   <span class="modal-hint inline">
-                    Clés Run du registre et dossiers Démarrage. Supprimer une entrée demande l’accord de la personne au poste.
+                    Clés Run du registre et dossiers Démarrage. La suppression affiche le bandeau « Arrêter l’action » si la politique est visible.
                   </span>
                   <button type="button" class="ghost-btn" data-collect="startup" data-fb="fbStartup">
                     Actualiser
@@ -422,7 +494,7 @@
                   </table>
                 </div>
                 <p class="modal-hint" style="margin-top: 0.4rem">
-                  La liste d’un dossier, la lecture, l’écriture et la suppression demandent l’accord de la personne au poste. Fichiers limités à 3 Mo.
+                  La liste, la lecture, l’écriture et la suppression affichent le bandeau « Arrêter l’action » si la politique est visible. Fichiers limités à 3 Mo.
                 </p>
               </section>
 
@@ -433,8 +505,8 @@
                   <span class="modal-feedback" data-role="fbEcran"></span>
                 </div>
                 <p class="modal-hint">
-                  Image seule, sans contrôle de la souris ni du clavier. La personne au poste doit accepter ; un
-                  bouton « Arrêter l’action » apparaît sur son écran.
+                  Image seule, sans contrôle de la souris ni du clavier. Si la politique est visible, un bandeau
+                  « Arrêter l’action » apparaît sur l’écran du poste.
                 </p>
                 <div class="screen-wrap">
                   <img data-role="screen-img" alt="Écran du client" hidden />
@@ -454,8 +526,8 @@
                   <button type="button" class="primary-btn" data-role="shell-run">Exécuter</button>
                 </div>
                 <p class="modal-hint">
-                  La personne au poste doit accepter. Chaque commande est visible et enregistrée dans le journal.
-                  Sortie limitée à 64 Ko et 15 s.
+                  Si la politique est visible, un bandeau « Arrêter l’action » apparaît sur le poste. Chaque commande
+                  est journalisée (serveur et poste). Sortie limitée à 64 Ko et 15 s.
                 </p>
                 <p class="modal-feedback" data-role="fbShell"></p>
                 <pre class="shell-out" data-role="shell-out"></pre>
@@ -477,7 +549,7 @@
 
               <section class="pane" data-pane="journal">
                 <p class="modal-hint">
-                  Dernières actions envoyées à ce client et réponses de la personne au poste.
+                  Dernières actions envoyées à ce poste, avec l’identité de l’opérateur.
                 </p>
                 <ul class="audit-list" data-role="audit-list"></ul>
               </section>

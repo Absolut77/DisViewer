@@ -30,6 +30,8 @@ const tabs = document.querySelectorAll(".tab");
 const clientsCount = document.getElementById("clients-count");
 
 let appStarted = false;
+let currentRole = null;
+let currentUser = null;
 
 /* --- Clients --- */
 const summaryEl = document.getElementById("summary");
@@ -226,8 +228,9 @@ function updateRow(tr, client, now) {
 
   setText(r.name, client.name || "Client sans nom");
   setText(r.idSpan, `#${client.id}`);
-  setText(r.status, STATUS_LABELS[client.status] || client.status);
-  r.status.className = `badge ${STATUS_CLASS[client.status] || ""}`;
+  const revoked = !!client.revoked;
+  setText(r.status, revoked ? "Révoqué" : STATUS_LABELS[client.status] || client.status);
+  r.status.className = `badge ${revoked ? "offline" : STATUS_CLASS[client.status] || ""}`;
 
   const user = client.user || "—";
   setText(r.user, user);
@@ -344,7 +347,7 @@ function connect() {
   source.onerror = () => setLive(false, "Reconnexion…");
 }
 
-/* Démarre l'interface. */
+/* Démarre l'interface après authentification. */
 function startApp() {
   if (appStarted) return;
   appStarted = true;
@@ -353,7 +356,6 @@ function startApp() {
   showTab(location.hash.slice(1) || "clients");
   generateMutex();
   loadSecurity();
-  loadBuilderPassword();
 }
 
 /* ------------------------------------------------------------------ */
@@ -367,11 +369,6 @@ const buildBtn = document.getElementById("build-btn");
 const buildFeedback = document.getElementById("build-feedback");
 const buildMutex = document.getElementById("build-mutex");
 const mutexBtn = document.getElementById("mutex-btn");
-const buildPassword = document.getElementById("build-password");
-const passwordGen = document.getElementById("password-gen");
-/* Mot de passe saisi dans cette session (jamais enregistré dans le navigateur).
- * Il permet au Builder de compiler sans réafficher le mot de passe du serveur. */
-let sessionClientPassword = "";
 
 async function generateMutex() {
   mutexBtn.disabled = true;
@@ -395,8 +392,6 @@ buildForm.addEventListener("submit", async (event) => {
   const host = buildHost.value.trim();
   const port = Number(buildPort.value);
   const mutex = buildMutex.value.trim();
-  const typedPassword = buildPassword.value.trim();
-  const password = typedPassword || sessionClientPassword;
 
   if (!host) {
     buildFeedback.textContent = "Indique l’adresse du serveur.";
@@ -410,18 +405,6 @@ buildForm.addEventListener("submit", async (event) => {
     buildFeedback.textContent = "Mutex invalide : clique sur « Générer ».";
     return;
   }
-  if (!password) {
-    buildFeedback.textContent =
-      "Saisis le mot de passe de connexion des clients (ou définis-le dans Paramètres). " +
-      "Pour le changer, saisis-en un nouveau : il sera enregistré et intégré au client.";
-    buildPassword.focus();
-    return;
-  }
-  if (!/^[A-Za-z0-9._-]{4,64}$/.test(password)) {
-    buildFeedback.textContent = "Mot de passe : 4 à 64 caractères (lettres, chiffres, . _ -).";
-    buildPassword.focus();
-    return;
-  }
 
   buildBtn.disabled = true;
   buildFeedback.textContent = "Compilation en cours…";
@@ -429,7 +412,7 @@ buildForm.addEventListener("submit", async (event) => {
     const res = await fetch("/api/build", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ host, port, mutex, password }),
+      body: JSON.stringify({ host, port, mutex }),
     });
 
     if (!res.ok) {
@@ -448,15 +431,12 @@ buildForm.addEventListener("submit", async (event) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "disviewer-client.exe";
+    link.download = "disviewer-agent.exe";
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    sessionClientPassword = password;
-    buildPassword.value = "";
-    buildPassword.placeholder = "•••••••• (défini)";
-    buildFeedback.textContent = `Client compilé pour https://${host}:${port} (mutex ${mutex}, TLS épinglé, mot de passe intégré). Téléchargement lancé.`;
+    buildFeedback.textContent = `Agent compilé pour https://${host}:${port} (TLS épinglé, mTLS, enrôlement par jeton). Téléchargement lancé.`;
   } catch {
     buildFeedback.textContent = "Serveur injoignable.";
   } finally {
@@ -473,39 +453,15 @@ async function loadSecurity() {
     const data = await res.json();
     if (data && data.fingerprint && buildSecurity) {
       buildSecurity.textContent =
-        "Sécurité : connexion HTTPS (TLS), certificat du serveur épinglé (SHA-256 " +
+        "Sécurité : HTTPS (TLS), certificat serveur épinglé (SHA-256 " +
         data.fingerprint.slice(0, 16) +
-        "…), mot de passe de connexion intégré automatiquement.";
+        "…), certificat client mTLS délivré à l’enrôlement, version agent " +
+        (data.agentVersion || "") + ".";
     }
   } catch {
     /* info indisponible */
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* Mot de passe de connexion des clients (champ du Builder)            */
-/* ------------------------------------------------------------------ */
-
-async function loadBuilderPassword() {
-  try {
-    const res = await fetch("/api/settings", { cache: "no-store" });
-    const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok && buildPassword) {
-      /* Le mot de passe du serveur n'est jamais renvoyé ni affiché. */
-      buildPassword.value = "";
-      buildPassword.placeholder = data.hasPassword ? "•••••••• (défini)" : "Aucun mot de passe défini";
-    }
-  } catch {
-    /* serveur injoignable */
-  }
-}
-
-passwordGen.addEventListener("click", () => {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  buildPassword.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  buildFeedback.textContent = "Nouveau mot de passe proposé : il sera enregistré et intégré au client à la compilation.";
-});
 
 /* ------------------------------------------------------------------ */
 /* Fenêtres client flottantes, barre des tâches, message groupé        */
@@ -562,7 +518,7 @@ const AUDIT_LABELS = {
 };
 
 const ROLE_NAMES = [
-  "title", "sub", "reconnect", "update", "minimize", "maximize", "close", "close2", "footer",
+  "title", "sub", "reconnect", "update", "revoke", "minimize", "maximize", "close", "close2", "footer",
   "msg-text", "msg-send", "msg-feedback", "info-body",
   "meter-cpu", "meter-cpu-val", "meter-mem", "meter-mem-val", "monitor-canvas",
   "fbProcs", "tbProcs", "fbSvc", "tbSvc", "fbStartup", "tbStartup", "fbNet", "tbNet",
@@ -819,14 +775,16 @@ function updateWindowHeader(win) {
     r.sub.textContent = `#${win.id} · retiré de la liste`;
     r.reconnect.disabled = true;
     r.update.disabled = true;
+    if (r.revoke) r.revoke.disabled = true;
     updateTaskbar();
     return;
   }
   r.title.textContent = windowTitle(client);
   const online = client.status !== "offline";
-  r.sub.textContent = `${agentLabel(client)} · ${online ? "En attente" : "Hors ligne"}`;
+  r.sub.textContent = `${agentLabel(client)} · ${client.revoked ? "Révoqué" : online ? "En attente" : "Hors ligne"}`;
   r.reconnect.disabled = !online;
   r.update.disabled = !online;
+  if (r.revoke) r.revoke.disabled = !online || !!client.revoked || currentRole !== "admin";
   updateTaskbar();
 }
 
@@ -874,13 +832,34 @@ function bindWindow(win) {
   });
   r.update.addEventListener("click", () => {
     const ok = window.confirm(
-      "Mettre à jour le client ?\n\nLa mise à jour est signée et vérifiée. La personne au poste devra accepter ; le client redémarre ensuite."
+      "Mettre à jour le client ?\n\nLa mise à jour est signée et vérifiée (version minimale imposée). Le service est remplacé puis redémarré ; l’ancienne version est restaurée si le nouveau service ne démarre pas."
     );
     if (!ok) return;
     sendOrder(win, { action: "update" }, null, "").then((data) => {
-      if (data) setModalFeedback(win, "Demande de mise à jour envoyée. La personne au poste doit accepter.", "ok");
+      if (data) setModalFeedback(win, "Demande de mise à jour envoyée (exécutée au prochain check-in).", "ok");
     });
   });
+  if (r.revoke) {
+    r.revoke.hidden = currentRole !== "admin";
+    r.revoke.addEventListener("click", async () => {
+      if (!window.confirm("Révoquer ce poste ?\n\nSon certificat client sera refusé définitivement. Le poste devra être ré-enrôlé.")) return;
+      try {
+        const res = await fetch("/api/revoke", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: win.id }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !data.ok) {
+          setModalFeedback(win, (data && data.error) || "Révocation impossible.", "err");
+          return;
+        }
+        setModalFeedback(win, "Poste révoqué : son certificat est refusé.", "ok");
+      } catch {
+        setModalFeedback(win, "Serveur injoignable.", "err");
+      }
+    });
+  }
   r.close.addEventListener("click", () => closeWindow(win));
   r.close2.addEventListener("click", () => closeWindow(win));
   r.minimize.addEventListener("click", () => minimizeWindow(win));
@@ -968,7 +947,7 @@ async function sendOrder(win, body, fb, pendingText) {
   if (!openWindows.has(win.id)) return null;
   if (fb) setFb(fb, pendingText || "Demande envoyée…", "");
   try {
-    const res = await fetch("/api/client/command", {
+    const res = await fetch("/api/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [win.id], ...body }),
@@ -981,6 +960,10 @@ async function sendOrder(win, body, fb, pendingText) {
     }
     if (!res.ok || !data || !data.ok) {
       if (fb) setFb(fb, (data && data.error) || "Envoi impossible.", "err");
+      return null;
+    }
+    if (Array.isArray(data.sent) && data.sent.length === 0) {
+      if (fb) setFb(fb, "Client hors ligne.", "err");
       return null;
     }
     loadAudit(win);
@@ -1002,7 +985,7 @@ async function sendWindowMessage(win) {
   r["msg-send"].disabled = true;
   setMsgFeedback(win, "Envoi…", "");
   try {
-    const res = await fetch("/api/client/command", {
+    const res = await fetch("/api/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [win.id], action: "message", text }),
@@ -1015,6 +998,10 @@ async function sendWindowMessage(win) {
     }
     if (!res.ok || !data || !data.ok) {
       setMsgFeedback(win, (data && data.error) || "Envoi impossible.", "err");
+      return;
+    }
+    if (Array.isArray(data.sent) && data.sent.length === 0) {
+      setMsgFeedback(win, "Client hors ligne.", "err");
       return;
     }
     setMsgFeedback(win, "Message envoyé.", "ok");
@@ -1705,7 +1692,7 @@ function openGroupModal() {
 
 async function postGroup(body, onOk) {
   try {
-    const res = await fetch("/api/client/command", {
+    const res = await fetch("/api/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: groupIds, ...body }),
@@ -1803,88 +1790,341 @@ selectClear.addEventListener("click", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Paramètres : mot de passe de connexion des clients                  */
+/* Paramètres : politique, enrôlement, utilisateurs, audit             */
 /* ------------------------------------------------------------------ */
 
-const settingsForm = document.getElementById("settings-form");
-const settingsPassword = document.getElementById("settings-password");
-const settingsBtn = document.getElementById("settings-btn");
-const settingsGen = document.getElementById("settings-gen");
-const settingsFeedback = document.getElementById("settings-feedback");
-const settingsState = document.getElementById("settings-state");
+const policyForm = document.getElementById("policy-form");
+const policyConsent = document.getElementById("policy-consent");
+const policySilentRow = document.getElementById("policy-silent-row");
+const policySilentConfirm = document.getElementById("policy-silent-confirm");
+const policyMin = document.getElementById("policy-min");
+const policyVersion = document.getElementById("policy-version");
+const policyBtn = document.getElementById("policy-btn");
+const policyFeedback = document.getElementById("policy-feedback");
+const enrollTokenBtn = document.getElementById("enroll-token-btn");
+const enrollTokenOut = document.getElementById("enroll-token-out");
+const userForm = document.getElementById("user-form");
+const userName = document.getElementById("user-name");
+const userPassword = document.getElementById("user-password");
+const userRole = document.getElementById("user-role");
+const userBtn = document.getElementById("user-btn");
+const userFeedback = document.getElementById("user-feedback");
+const userSecretEl = document.getElementById("user-secret");
+const usersList = document.getElementById("users-list");
+const auditVerifyBtn = document.getElementById("audit-verify-btn");
+const auditVerifyOut = document.getElementById("audit-verify-out");
 
-function setSettingsState(hasPassword) {
-  if (settingsState) {
-    settingsState.textContent = hasPassword
-      ? "Un mot de passe est déjà défini sur le serveur. Saisis-en un nouveau pour le changer."
-      : "Aucun mot de passe défini. Saisis-en un pour que les clients puissent se connecter.";
-  }
+function setFeedback(node, text, isError) {
+  if (!node) return;
+  node.textContent = text;
+  node.classList.toggle("err", !!isError);
 }
 
-function setSettingsFeedback(text, isError) {
-  if (!settingsFeedback) return;
-  settingsFeedback.textContent = text;
-  settingsFeedback.classList.toggle("err", !!isError);
+function updateSilentRow() {
+  if (policySilentRow) policySilentRow.hidden = policyConsent.value !== "silent";
 }
+
+if (policyConsent) policyConsent.addEventListener("change", updateSilentRow);
 
 async function loadSettings() {
+  if (!policyForm) return;
   try {
     const res = await fetch("/api/settings", { cache: "no-store" });
     const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok && settingsPassword) {
-      /* Le mot de passe du serveur n'est jamais renvoyé ni affiché. */
-      settingsPassword.value = "";
-      const has = !!data.hasPassword;
-      settingsPassword.placeholder = has ? "•••••••• (défini)" : "Aucun mot de passe défini";
-      setSettingsState(has);
-      setSettingsFeedback("", false);
+    if (res.ok && data && data.ok && data.settings) {
+      policyConsent.value = data.settings.consentMode;
+      policyMin.value = data.settings.minVersion;
+      policyVersion.value = data.settings.agentVersion;
+      policySilentConfirm.checked = false;
+      updateSilentRow();
+      setFeedback(policyFeedback, "", false);
     }
   } catch {
     /* serveur injoignable */
   }
+  if (currentRole === "admin") loadUsers();
 }
 
-settingsGen.addEventListener("click", () => {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  settingsPassword.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  setSettingsFeedback("Nouveau mot de passe proposé. Clique sur « Enregistrer ».", false);
-});
-
-settingsForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const password = settingsPassword.value.trim();
-  if (!password) {
-    setSettingsFeedback("Écris un mot de passe.", true);
-    settingsPassword.focus();
-    return;
-  }
-  settingsBtn.disabled = true;
-  setSettingsFeedback("Enregistrement…", false);
-  try {
-    const res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      setSettingsFeedback((data && data.error) || "Enregistrement impossible.", true);
+if (policyForm) {
+  policyForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const consentMode = policyConsent.value;
+    if (consentMode === "silent" && !policySilentConfirm.checked) {
+      setFeedback(policyFeedback, "Coche la confirmation pour activer le mode silencieux.", true);
       return;
     }
-    sessionClientPassword = password;
-    settingsPassword.value = "";
-    settingsPassword.placeholder = "•••••••• (défini)";
-    setSettingsState(true);
-    setSettingsFeedback(
-      "Mot de passe enregistré. Il sera intégré aux prochains clients compilés dans le Builder.",
-      false
-    );
-  } catch {
-    setSettingsFeedback("Serveur injoignable.", true);
-  } finally {
-    settingsBtn.disabled = false;
-  }
-});
+    policyBtn.disabled = true;
+    setFeedback(policyFeedback, "Enregistrement…", false);
+    try {
+      const body = {
+        consentMode,
+        minVersion: policyMin.value.trim(),
+        agentVersion: policyVersion.value.trim(),
+      };
+      if (consentMode === "silent") body.confirmSilent = true;
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setFeedback(policyFeedback, (data && data.error) || "Enregistrement impossible.", true);
+        return;
+      }
+      setFeedback(
+        policyFeedback,
+        `Politique enregistrée : consentement ${data.settings.consentMode}, version minimale ${data.settings.minVersion}, version proposée ${data.settings.agentVersion}.`,
+        false
+      );
+      policySilentConfirm.checked = false;
+      updateSilentRow();
+    } catch {
+      setFeedback(policyFeedback, "Serveur injoignable.", true);
+    } finally {
+      policyBtn.disabled = false;
+    }
+  });
+}
 
-startApp();
+if (enrollTokenBtn) {
+  enrollTokenBtn.addEventListener("click", async () => {
+    enrollTokenBtn.disabled = true;
+    setFeedback(enrollTokenOut, "Génération…", false);
+    try {
+      const res = await fetch("/api/enroll-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setFeedback(enrollTokenOut, (data && data.error) || "Génération impossible.", true);
+        return;
+      }
+      enrollTokenOut.textContent = `Jeton : ${data.token} — valable jusqu’à ${new Date(data.expiresAt).toLocaleTimeString("fr-FR")} (usage unique).`;
+      enrollTokenOut.classList.remove("err");
+    } catch {
+      setFeedback(enrollTokenOut, "Serveur injoignable.", true);
+    } finally {
+      enrollTokenBtn.disabled = false;
+    }
+  });
+}
+
+async function loadUsers() {
+  if (!usersList) return;
+  try {
+    const res = await fetch("/api/users", { cache: "no-store" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) return;
+    usersList.replaceChildren();
+    for (const u of data.users) {
+      const li = document.createElement("li");
+      const box = document.createElement("div");
+      box.append(el("strong", u.username), el("span", ` — ${u.role}`, "detail"));
+      const del = el("button", "Supprimer", "ghost-btn");
+      del.type = "button";
+      if (u.username === currentUser) del.disabled = true;
+      del.addEventListener("click", async () => {
+        if (!window.confirm(`Supprimer le compte ${u.username} ?`)) return;
+        try {
+          const r = await fetch("/api/users/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: u.username }),
+          });
+          const d = await r.json().catch(() => null);
+          if (!r.ok || !d || !d.ok) {
+            setFeedback(userFeedback, (d && d.error) || "Suppression impossible.", true);
+            return;
+          }
+          setFeedback(userFeedback, `Compte ${u.username} supprimé.`, false);
+          loadUsers();
+        } catch {
+          setFeedback(userFeedback, "Serveur injoignable.", true);
+        }
+      });
+      li.append(box, del);
+      usersList.append(li);
+    }
+  } catch {
+    /* liste indisponible */
+  }
+}
+
+if (userForm) {
+  userForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = userName.value.trim();
+    const password = userPassword.value;
+    const role = userRole.value;
+    if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) {
+      setFeedback(userFeedback, "Identifiant invalide (3 à 32 caractères : lettres, chiffres, . _ -).", true);
+      return;
+    }
+    if (!password) {
+      setFeedback(userFeedback, "Mot de passe requis pour créer un compte ou le modifier (10 caractères min.).", true);
+      return;
+    }
+    if (password.length < 10) {
+      setFeedback(userFeedback, "Mot de passe : au moins 10 caractères.", true);
+      return;
+    }
+    userBtn.disabled = true;
+    setFeedback(userFeedback, "Enregistrement…", false);
+    try {
+      const res = await fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, role, password }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setFeedback(userFeedback, (data && data.error) || "Enregistrement impossible.", true);
+        return;
+      }
+      userPassword.value = "";
+      if (data.totpSecret) {
+        userSecretEl.hidden = false;
+        userSecretEl.textContent = `Secret TOTP de ${username} (affiché une seule fois) : ${data.totpSecret} — URI : ${data.otpauthUrl}`;
+        setFeedback(userFeedback, `Compte ${username} (${role}) créé avec un nouveau secret TOTP.`, false);
+      } else {
+        setFeedback(userFeedback, `Compte ${username} (${role}) mis à jour.`, false);
+      }
+      loadUsers();
+    } catch {
+      setFeedback(userFeedback, "Serveur injoignable.", true);
+    } finally {
+      userBtn.disabled = false;
+    }
+  });
+}
+
+if (auditVerifyBtn) {
+  auditVerifyBtn.addEventListener("click", async () => {
+    auditVerifyBtn.disabled = true;
+    setFeedback(auditVerifyOut, "Vérification…", false);
+    try {
+      const res = await fetch("/api/audit/verify", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setFeedback(auditVerifyOut, "Vérification impossible.", true);
+        return;
+      }
+      setFeedback(
+        auditVerifyOut,
+        data.valid
+          ? `Chaîne d’audit valide : ${data.entries} entrée(s), dernier hash ${String(data.lastHash).slice(0, 16)}…`
+          : `Chaîne d’audit invalide : ${data.error || "erreur"}`,
+        !data.valid
+      );
+    } catch {
+      setFeedback(auditVerifyOut, "Serveur injoignable.", true);
+    } finally {
+      auditVerifyBtn.disabled = false;
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Connexion, session et rôles                                         */
+/* ------------------------------------------------------------------ */
+
+const loginScreen = document.getElementById("login-screen");
+const loginForm = document.getElementById("login-form");
+const loginUsername = document.getElementById("login-username");
+const loginPassword = document.getElementById("login-password");
+const loginTotp = document.getElementById("login-totp");
+const loginBtn = document.getElementById("login-btn");
+const loginFeedback = document.getElementById("login-feedback");
+const logoutBtn = document.getElementById("logout-btn");
+const userLabel = document.getElementById("user-label");
+const desktopEl = document.querySelector(".desktop");
+
+const ROLE_FR = { admin: "admin", operator: "opérateur", reader: "lecteur" };
+
+function applyRole() {
+  document.body.classList.toggle("role-reader", currentRole === "reader");
+  const builderNav = document.querySelector('#nav button[data-tab="builder"]');
+  if (builderNav) builderNav.hidden = currentRole === "reader";
+  for (const id of ["policy-form", "user-form", "enroll-token-btn", "audit-verify-btn"]) {
+    const node = document.getElementById(id);
+    if (node) node.hidden = currentRole === "reader";
+  }
+  if (userLabel) userLabel.textContent = currentUser ? `${currentUser} (${ROLE_FR[currentRole] || currentRole})` : "";
+}
+
+function showLogin() {
+  if (loginScreen) loginScreen.hidden = false;
+  if (desktopEl) desktopEl.hidden = true;
+  if (loginPassword) loginPassword.focus();
+}
+
+function onAuthenticated() {
+  if (loginScreen) loginScreen.hidden = true;
+  if (desktopEl) desktopEl.hidden = false;
+  applyRole();
+  startApp();
+}
+
+if (loginForm) {
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const body = { password: loginPassword.value, totp: loginTotp.value.trim() };
+    if (loginUsername.value.trim()) body.username = loginUsername.value.trim();
+    loginBtn.disabled = true;
+    setFeedback(loginFeedback, "Vérification…", false);
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setFeedback(loginFeedback, (data && data.error) || "Connexion impossible.", true);
+        loginTotp.value = "";
+        return;
+      }
+      window.location.reload();
+    } catch {
+      setFeedback(loginFeedback, "Serveur injoignable.", true);
+    } finally {
+      loginBtn.disabled = false;
+    }
+  });
+}
+
+if (logoutBtn) {
+  logoutBtn.addEventListener("click", async () => {
+    try {
+      await fetch("/api/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+    } catch {
+      /* ignore */
+    }
+    window.location.reload();
+  });
+}
+
+async function initSession() {
+  try {
+    const res = await fetch("/api/session", { cache: "no-store" });
+    const data = await res.json();
+    if (data && data.authenticated) {
+      currentRole = data.role;
+      currentUser = data.username;
+      onAuthenticated();
+      return;
+    }
+  } catch {
+    /* serveur injoignable */
+  }
+  showLogin();
+}
+
+initSession();

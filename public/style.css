@@ -1903,3 +1903,124 @@ body:not(.clients-tab) .taskbar {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Connexion, utilisateur et politique                                 */
+/* ------------------------------------------------------------------ */
+
+[hidden] {
+  display: none !important;
+}
+
+.login-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #1f3b5c 0%, #2f6fb5 55%, #6aa5e8 100%);
+  padding: 24px;
+}
+
+.login-card {
+  width: min(420px, 100%);
+  background: #f4f7fb;
+  border: 2px solid #8aa9cc;
+  border-radius: 6px;
+  box-shadow: 0 18px 48px rgba(9, 24, 44, 0.4);
+  padding: 26px 28px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.login-card h1 {
+  font-size: 1.18rem;
+  margin: 0;
+  color: #1c3550;
+}
+
+.login-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #4f8cff;
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.login-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.88rem;
+  color: #2b3f54;
+}
+
+.login-card input,
+.build-form select {
+  font: inherit;
+  padding: 7px 9px;
+  border: 1px solid #a9bcd0;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.login-card button[type="submit"] {
+  font: inherit;
+  padding: 9px 12px;
+  border: 1px solid #2f6fb5;
+  border-radius: 3px;
+  background: linear-gradient(#5b9be8, #3779c6);
+  color: #fff;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.login-card .feedback {
+  min-height: 1.1em;
+  font-size: 0.86rem;
+  color: #2b6a35;
+  margin: 0;
+}
+
+.login-card .feedback.err {
+  color: #b3261e;
+}
+
+.user-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 12px;
+  font-size: 0.85rem;
+  color: #eaf2fc;
+}
+
+.user-box .ghost-btn {
+  color: #eaf2fc;
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.checkline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.role-reader .primary-btn,
+.role-reader .win-toolbar {
+  display: none !important;
+}
+
+.role-reader #nav button[data-tab="builder"] {
+  display: none !important;
+}
