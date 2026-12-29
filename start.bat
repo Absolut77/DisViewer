@@ -2,11 +2,17 @@
 rem Lance le serveur DisViewer sous Windows.
 rem
 rem Usage :
-rem   start.bat            (port 3000)
-rem   start.bat 8080       (autre port)
+rem   start.bat            (port 443, HTTPS, acces administrateur requis pour le port 443)
+rem   start.bat 8443       (autre port)
 rem
-rem Variable facultative :
+rem Variables facultatives :
 rem   DISVIEWER_CC         chemin complet de gcc.exe pour le Builder
+rem   DISVIEWER_TLS_CERT   chemin du certificat TLS de production (PEM)
+rem   DISVIEWER_TLS_KEY    chemin de la cle TLS de production (PEM)
+rem   CONSOLE_ALLOW        liste d'IP autorisees pour la console (facultatif)
+rem
+rem Au premier demarrage, un compte admin et un secret TOTP sont affiches
+rem une seule fois dans cette fenetre. Notez-les puis enrolez le TOTP.
 rem
 rem Le serveur reste dans cette fenetre. Ctrl+C l'arrete.
 

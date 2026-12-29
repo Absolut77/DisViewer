@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DisViewer Agent - source MSI WiX Toolset v3 (optionnelle).
+  Le script deploy\install.ps1 est la methode recommandee (il enrole le poste
+  et configure le redemarrage automatique du service en cas d'echec :
+  sc failure DisViewerAgent reset= 86400 actions= restart/5000/restart/15000/restart/60000).
+
+  Construction (apres avoir compile client\disviewer-agent.exe) :
+    candle deploy\disviewer-agent.wxs
+    light disviewer-agent.wixobj -o disviewer-agent.msi
+
+  L'enrolement doit etre fait avant le demarrage du service :
+    disviewer-agent.exe -enroll -server https://SERVEUR:443 -token JETON
+    (ou -import fichier.json -server https://SERVEUR:443)
+  Le MSI installe le service avec l'argument -service ; sans certificat, le
+  service s'arrete proprement (evenement 7024, code 3) et redemarre apres
+  enrolement via "sc start DisViewerAgent" ou un redemarrage.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="DisViewer Agent"
+           Language="1036"
+           Version="2.0.0.0"
+           Manufacturer="DisViewer"
+           UpgradeCode="7D3F2C1A-9B64-4C2E-8A77-5E1D0B6C9F42">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="Une version plus recente de DisViewer Agent est deja installee." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="DisViewer" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="AgentExe" Guid="B1A64E2F-3C7D-4E91-9F58-2A6C0D7B4E11">
+        <File Id="AgentExeFile" Name="disviewer-agent.exe" Source="..\disviewer-agent.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="AgentService" Guid="C2B75F30-4D8E-4FA2-A069-3B7D1E8C5F22">
+        <ServiceInstall Id="AgentServiceInstall"
+                        Name="DisViewerAgent"
+                        DisplayName="DisViewer Agent"
+                        Description="Agent d'administration DisViewer (connexions sortantes, certificat client)."
+                        Arguments="-service"
+                        Type="ownProcess"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal" />
+        <ServiceControl Id="AgentServiceControl"
+                        Name="DisViewerAgent"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="DisViewer Agent" Level="1">
+      <ComponentRef Id="AgentExe" />
+      <ComponentRef Id="AgentService" />
+    </Feature>
+  </Product>
+</Wix>

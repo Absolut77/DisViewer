@@ -1,403 +1,445 @@
-# DisViewer
+# DisViewer 2.0 — administration de parc Windows durcie
 
-Serveur web qui affiche les clients connectés et leur statut.
-Tout fonctionne sous Windows uniquement : le serveur et le client.
-Le client est un exécutable minuscule en C, sans dépendance externe.
-Le serveur est en Node.js, sans aucune dépendance externe.
+DisViewer est un outil d'administration à distance **assumé** pour un parc
+Windows dont vous êtes propriétaire ou opérateur : console web en français,
+serveur Node.js **sans aucune dépendance npm**, agent C **sans bibliothèque
+externe** (API Windows seulement), installé en **service Windows**.
 
-## Lancer le serveur (Windows)
+Principes :
 
-Il faut Node.js installé (https://nodejs.org).
+- **admin uniquement, consentement par politique** : consentement local
+  visible par défaut (bandeau + bouton « Arrêter l'action ») ; le mode
+  silencieux n'est possible que par politique explicite et documentée
+  (voir SECURITY.md).
+- **aucun port entrant sur les postes** : l'agent ne fait que des connexions
+  sortantes vers le serveur (443 par défaut), en HTTPS épinglé + **mTLS**.
+- **aucun mot de passe partagé entre postes** : enrôlement par jeton à usage
+  unique (1 heure) ou pré-provisionnement, certificat client par poste,
+  révocable.
+- **pas de fonctionnalité furtive** : pas de stealth, pas de PEB unlink, pas
+  de BITS, pas d'injection, pas de proxy SOCKS5, pas de keylogger, pas de
+  webcam/micro, pas d'exfiltration de mots de passe.
+- **audit** : chaque action est journalisée côté serveur (identité de
+  l'opérateur, chaîne de hachage SHA-256) et côté poste
+  (`%ProgramData%\DisViewer\journal.log`).
 
-Double-clique sur `start.bat` (ou `start.bat 8080` pour un autre port).
-Sinon, dans une invite de commandes :
+## Sommaire
 
-```bat
+1. [Nouveautés 2.0](#nouveautés-20)
+2. [Architecture](#architecture)
+3. [Démarrer le serveur](#démarrer-le-serveur)
+4. [Console : connexion, rôles, 2FA](#console--connexion-rôles-2fa)
+5. [Créer et enrôler un agent](#créer-et-enrôler-un-agent)
+6. [Service Windows et modes de l'agent](#service-windows-et-modes-de-lagent)
+7. [Transport : polling avec jitter](#transport--polling-avec-jitter)
+8. [Fonctions et consentement](#fonctions-et-consentement)
+9. [Mises à jour signées](#mises-à-jour-signées)
+10. [Référence API](#référence-api)
+11. [Déploiement, désinstallation, signature](#déploiement-désinstallation-signature)
+12. [Sécurité, audit, rotation](#sécurité-audit-rotation)
+13. [Tests et dépannage](#tests-et-dépannage)
+14. [Arborescence](#arborescence)
+
+## Nouveautés 2.0
+
+| # | Exigence | Implémentation |
+| --- | --- | --- |
+| 1 | Agent en service Windows | `ServiceMain` / `ServiceCtrlHandlerExW`, compte `LocalSystem`, `SERVICE_AUTO_START`, `SC_ACTION_RESTART` (3 paliers) configurés par `-install`, plus de fenêtre/tray/watchdog. Mode `-console` pour le débogage. |
+| 2 | Aucun port entrant + mTLS | agent 100 % sortant, port 443 par défaut, certificat client émis par la CA locale (`data/ca-*.pem`), vérifié à chaque requête et révocable ; `X-Client-Key` supprimée. |
+| 3 | Enrôlement | jeton à usage unique (1 h) généré par la console, consommé au premier appel `POST /api/enroll` ; alternative GPO/Intune par pré-provisionnement (`-import`) ; clé privée dans un conteneur de clés machine CryptoAPI (`PROV_RSA_AES`), certificat dans `LocalMachine\MY`. |
+| 4 | Polling avec jitter | plus de flux SSE entre l'agent et le serveur ; `POST /api/checkin` toutes les 2 à 5 minutes (aléatoire `BCryptGenRandom`), 2 s pendant une action interactive ou des ordres en attente ; commandes groupées conservées. |
+| 5 | Fonctions minimales + audit | shell, fichiers (lecture/écriture/suppression), écran, processus, services, démarrage, redémarrage, inventaire matériel/logiciel conservés ; audit serveur avec acteur + audit local. |
+| 6 | Consentement par politique | `visible` par défaut (bandeau dans la session utilisateur + bouton « Arrêter l'action »), `silent` seulement avec confirmation explicite (`confirmSilent: true`) et journalisation ; implications dans SECURITY.md. |
+| 7 | Mise à jour durcie | paquet signé RSA-2048/SHA-256 `DVUP1` (version + version minimale + exécutable), refus des signatures invalides et des versions < minimum, remplacement par processus aide + rollback si le nouveau service ne démarre pas. |
+| 8 | Console : RBAC, 2FA, audit immuable | mot de passe `scrypt`, TOTP HMAC-SHA1 sans dépendance, session cookie `HttpOnly; Secure; SameSite=Strict`, rôles admin / operator / reader, audit chaîné SHA-256 avec rotation sans suppression. |
+| 9 | Déploiement | `deploy/install.ps1`, `deploy/uninstall.ps1`, `deploy/provision.ps1`, source MSI WiX `deploy/disviewer-agent.wxs`, guide GPO/Intune/SCCM `deploy/GPO-Intune-SCCM.md`. |
+| 10 | Signature de code | `deploy/SIGNING.md` : certificat de signature, `signtool`, ressources produit (nom, éditeur, version, icône), chemin standard, SmartScreen et faux positifs. |
+
+Rupture volontaire par rapport à la 1.x : le mot de passe partagé des clients
+et le flux SSE sont supprimés. Voir [CHANGELOG.md](CHANGELOG.md).
+
+## Architecture
+
+```
+[Console web HTTPS]  <--- session (mot de passe + TOTP) --->  [Serveur Node.js]
+        |                                                          ^  ^
+        | fichiers statiques, API console                          |  | mTLS (/api/checkin,
+        v                                                          |  | /api/result, ...)
+  public/ (HTML/CSS/JS)                            [Agent Windows service]
+                                                   (sortant uniquement, certificat client)
+```
+
+- **Serveur** : `server.js`, modules natifs uniquement (`https`, `crypto`,
+  `fs`, ...). HTTPS TLS 1.2+. État en mémoire (sessions, ordres, rapports) +
+  fichiers de données dans `data/` (ignoré par git).
+- **Agent** : `client/*.c`, compilé avec w64devkit (`gcc`). Le serveur peut le
+  compiler lui-même (onglet Builder) ou l'API de mise à jour.
+- **Console** : `public/index.html`, `public/app.js`, `public/style.css`,
+  vanilla JS, servie par le serveur.
+
+## Démarrer le serveur
+
+Prérequis : Node.js récent (testé avec Node 24). Aucun `npm install`.
+
+```bash
 node server.js
 ```
 
-Le serveur écoute en HTTPS sur le port 3000 (variable `PORT` pour changer).
-Ouvre `https://localhost:3000` dans le navigateur : le certificat étant
-auto-signé, le navigateur affiche un avertissement à accepter une fois.
+- Écoute sur `https://0.0.0.0:443` par défaut (`PORT=8443` pour un autre port).
+- Au premier démarrage, le serveur crée dans `data/` :
+  - `ca-key.pem` / `ca-cert.pem` : autorité de certification des agents
+    (RSA 2048, 10 ans) ;
+  - `tls-key.pem` / `tls-cert.pem` : certificat TLS auto-signé **de labo**
+    (empreinte épinglée dans l'agent compilé) ;
+  - `update-key.pem` : clé de signature des mises à jour (RSA 2048) ;
+  - `settings.json` : politique (`consentMode`, `minVersion`, `agentVersion`) ;
+  - `users.json` : comptes de la console (mot de passe scrypt, secret TOTP
+    chiffré AES-256-GCM avec une clé dérivée du mot de passe) ;
+  - `audit.log` : journal chaîné.
+- **Compte admin initial** : créé au premier démarrage.
+  - mot de passe : variable `DISVIEWER_ADMIN_PASSWORD` si elle est définie,
+    sinon un mot de passe aléatoire est **affiché une seule fois** au
+    démarrage ;
+  - secret TOTP : variable `DISVIEWER_TOTP_SECRET` (base32) si définie,
+    sinon généré et **affiché une seule fois** avec l'URI `otpauth://`.
+  Enrôlez immédiatement le secret TOTP dans une application
+  d'authentification. Le mot de passe se change dans **Paramètres →
+  Utilisateurs**.
 
-L'accès à la console n'est pas protégé par mot de passe. Par défaut, la
-console (interface et routes d'administration) n'accepte que les connexions
-depuis la machine elle-même (`127.0.0.1` et `::1`). Pour ouvrir la console à
-d'autres machines du réseau, ajoute leurs adresses IP dans la variable
-d'environnement `CONSOLE_ALLOW`, séparées par des virgules (par exemple
-`set CONSOLE_ALLOW=127.0.0.1,::1,192.168.1.20` avant `node server.js`). Les
-routes des clients restent accessibles au réseau, protégées par le mot de
-passe de connexion des clients (onglet **Paramètres**).
+Variables d'environnement utiles :
 
-## Sécurité : TLS et mots de passe
+| Variable | Rôle |
+| --- | --- |
+| `PORT` | port HTTPS d'écoute (défaut `443`). |
+| `DISVIEWER_TLS_CERT` / `DISVIEWER_TLS_KEY` | certificat TLS de production (chaîne PEM + clé PEM). Prioritaire sur le certificat auto-signé. L'agent épingle l'empreinte SHA-256 du certificat servi ; recompiler/déployer l'agent si le certificat change. |
+| `DISVIEWER_ADMIN_PASSWORD` | mot de passe du compte `admin` créé au tout premier démarrage uniquement. |
+| `DISVIEWER_TOTP_SECRET` | secret TOTP (base32) du compte `admin` créé au tout premier démarrage uniquement. |
+| `CONSOLE_ALLOW` | (facultatif) liste d'IP autorisées pour la console, ex. `127.0.0.1,10.0.0.5`. Vide = toutes les IP (la session reste obligatoire). Les routes agents ne sont jamais concernées. |
+| `DISVIEWER_GEO=1` | active la géolocalisation des IP publiques via `ip-api.com` (désactivée par défaut, aucune requête tierce sinon). |
+| `DISVIEWER_CC` | chemin de `gcc.exe` pour le Builder et les mises à jour. |
 
-- **Chiffrement TLS** : tout le trafic passe en HTTPS. Le serveur crée au
-  premier démarrage un certificat auto-signé RSA 2048
-  (`data/tls-cert.pem` et `data/tls-key.pem`) et calcule son empreinte
-  SHA-256, affichée dans la console.
-- **Mot de passe de connexion des clients** : le serveur génère une valeur
-  aléatoire (`clientKey` dans `data/auth.json`), modifiable dans l'onglet
-  **Paramètres** (champ « Mot de passe de connexion des clients ») et dans le
-  Builder. Les requêtes des clients (`/api/client/stream`, `status`,
-  `download`, `update`, `report`) doivent fournir ce mot de passe dans
-  l'en-tête HTTP `X-Client-Key`, sinon le serveur répond 401. Les clients déjà
-  installés qui l'envoient encore dans l'adresse (`&key=…`) restent acceptés.
-  Le mot de passe n'est jamais renvoyé par le serveur ni affiché par
-  l'interface : un champ vide avec le texte « •••••••• (défini) » signifie
-  qu'un mot de passe est déjà défini, et il suffit d'en saisir un nouveau
-  pour le changer. Sans ce mot de passe, aucune autre application ne peut se
-  faire passer pour un client.
-- **Accès à la console** : la console n'a pas de mot de passe, mais elle est
-  limitée aux adresses autorisées (`CONSOLE_ALLOW`, par défaut la machine
-  locale). Les requêtes `POST` de la console exigent l'en-tête
-  `Content-Type: application/json` et un en-tête `Origin` / `Host` correct,
-  pour empêcher qu'un site web ouvert dans le navigateur envoie des ordres.
-- **Builder** : chaque client compilé depuis l'interface reçoit à la
-  compilation l'empreinte SHA-256 du certificat (`TLS_PIN`) et le mot de
-  passe de connexion (`CLIENT_PASSWORD`). Le client l'envoie tout seul à
-  chaque requête. Il refuse tout certificat différent et n'accepte que
-  `https://`. Le panneau Builder affiche l'empreinte épinglée et rappelle que
-  le mot de passe est intégré. Le mot de passe saisi n'est enregistré qu'après
-  une compilation réussie : si la compilation échoue, l'ancien mot de passe
-  reste valable.
-- **Géolocalisation** : désactivée par défaut (aucune requête vers un tiers).
-  Pour afficher le pays des adresses IP publiques via ip-api.com, lance le
-  serveur avec `set DISVIEWER_GEO=1`.
-- **Journal d'audit** : `data/audit.log` est limité à 1 Mo ; au-delà, il est
-  renommé en `data/audit.log.1` et un nouveau fichier est créé. Seules les
-  dernières entrées sont lues à chaque consultation.
-- **En-têtes de sécurité** : les fichiers de l'interface sont envoyés avec
-  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
-  `X-Frame-Options: DENY` et une politique de sécurité du contenu (CSP).
-- Garde `data/tls-key.pem`, `data/auth.json` et `data/update-key.pem`
-  secrets. Si tu supprimes `data/auth.json`, le mot de passe de connexion des
-  clients est régénéré. Si tu changes le mot de passe (Paramètres ou Builder),
-  les clients déjà installés sont refusés jusqu'à leur mise à jour ou
-  recompilation avec le Builder.
+**Production** : fournissez un certificat TLS d'AC reconnue
+(`DISVIEWER_TLS_CERT` / `DISVIEWER_TLS_KEY`), restreignez les permissions de
+`data/` au compte du serveur, sauvegardez `data/` (CA, clé de mise à jour,
+utilisateurs, audit) et ne versionnez jamais `data/`.
+Sous Windows, `start.bat` lance le serveur (port 443 par défaut, ou
+`start.bat 8443`).
 
-## Dossiers
+## Console : connexion, rôles, 2FA
 
-- `server.js`, `public/` : le serveur web et l'interface.
-- `start.bat` : script Windows qui lance le serveur.
-- `client/` : le code source du client C, en plusieurs fichiers :
-  `client.h` (types et prototypes communs), `main.c` (point d'entrée),
-  `config.c` (options, adresse, identité), `system.c` (infos Windows et
-  utilitaires), `net.c` (WinHTTP, flux, statut, rapports), `actions.c`
-  (ordres : listes, fichiers, terminal, écran, mise à jour),
-  `ui.c` (fenêtre, icône, persistance, processus surveillant, accord).
-- `compiler/` : le compilateur local qui sert à créer les clients
-  (il faut y décompresser w64devkit, voir `compiler/README.txt`).
-  Ce dossier n'est pas envoyé sur GitHub.
-- `data/` (créé au premier démarrage, hors GitHub) : `notes.json` (notes
-  internes), `audit.log` (journal des actions, renommé en `audit.log.1`
-  au-delà de 1 Mo), `update-key.pem` (clé privée de signature des mises à
-  jour), `auth.json` (mot de passe de connexion des clients), `tls-cert.pem`
-  et `tls-key.pem` (certificat et clé TLS).
+- Page de connexion : identifiant (facultatif si le mot de passe est unique),
+  mot de passe, code TOTP à 6 chiffres (fenêtre ±30 s).
+- Session : cookie `dv_session` (`HttpOnly`, `Secure`, `SameSite=Strict`,
+  12 h, stockée hachée en mémoire ; perdue au redémarrage du serveur).
+- Anti-CSRF : `SameSite=Strict`, contrôle `Origin` = `https://` + `Host`,
+  `Content-Type: application/json` obligatoire pour les POST (sauf envoi de
+  fichier binaire), 5 échecs de connexion → blocage 60 s par IP.
+- Verrouillage des rôles :
 
-## Créer un client depuis l'interface
+| Rôle | Droits |
+| --- | --- |
+| `admin` | tout, dont utilisateurs, révocation, politique, vérification d'audit. |
+| `operator` | actions (commandes, fichiers, notes, Builder, jetons d'enrôlement), lecture ; pas de gestion des utilisateurs ni de la politique. |
+| `reader` | lecture seule (clients, rapports, notes, journal, réglages). |
 
-1. Installe le compilateur une seule fois : télécharge w64devkit
-   (https://github.com/skeeto/w64devkit/releases), décompresse-le dans le
-   dossier `compiler/`. Le serveur cherche `compiler/w64devkit/bin/gcc.exe`
-   (ou `compiler/bin/gcc.exe`). Autre emplacement possible : variable
-   d'environnement `DISVIEWER_CC` avec le chemin complet de gcc.
-2. Dans l'interface, onglet « Builder » : indique l'adresse du serveur
-   (IP ou nom de machine) et le port. Le champ « Mutex » contient un nom
-   aléatoire (32 caractères hexadécimaux) ; le bouton « Générer » en crée un
-   nouveau à chaque clic. Le champ « Mot de passe de connexion des clients »
-   reste vide : laisse-le vide pour réutiliser le mot de passe saisi dans la
-   même session (Paramètres ou Builder), ou saisis-en un nouveau pour le
-   changer. Puis clique sur « Compiler le client ».
-3. Le navigateur télécharge `disviewer-client.exe`. Ce client se connecte
-   en HTTPS par défaut à l'adresse et au port indiqués. Les sources de
-   `client/` ne sont pas modifiées : l'adresse, le mutex, l'empreinte TLS du
-   serveur (`TLS_PIN`) et le mot de passe de connexion (`CLIENT_PASSWORD`,
-   saisi dans le Builder) sont intégrés à la compilation.
-   Le panneau Builder affiche l'empreinte SHA-256 épinglée et rappelle que le
-   mot de passe est intégré automatiquement.
-   Deux clients avec le même mutex ne peuvent pas tourner en même temps
-   sur le même poste : le second lancement s'arrête tout de suite.
+Les routes sont contrôlées **côté serveur** (un lecteur qui appelle
+`POST /api/command` reçoit `403`) ; l'interface masque aussi les actions non
+autorisées.
 
-Si le compilateur est absent, le serveur affiche un message clair.
+Créer un compte : **Paramètres → Utilisateurs et rôles**. À la création, le
+secret TOTP est affiché **une seule fois**. Changer un mot de passe
+re-chiffre le secret TOTP avec le nouveau mot de passe. Le dernier compte
+admin ne peut pas être supprimé ou rétrogradé.
 
-## Interface
+## Créer et enrôler un agent
 
-L'interface reprend le style d'un panneau Windows classique : barre de
-titre bleu clair, cadres gris, listes blanches quadrillées et icônes.
+1. **Builder** (console) : adresse + port du serveur, mutex, clic sur
+   « Compiler le client ». Le serveur compile `client/*.c` avec `gcc`
+   (w64devkit dans `compiler/bin/`, ou `DISVIEWER_CC`) et renvoie
+   `disviewer-agent.exe`. Le binaire embarque : l'adresse par défaut,
+   l'empreinte TLS du serveur (`TLS_PIN`), la clé publique de mise à jour
+   (`UPDATE_N/E`), `APP_VERSION` et `MIN_VERSION`. **Aucun mot de passe
+   partagé** n'est intégré.
+2. **Enrôlement** : dans **Paramètres → Enrôlement des postes**, générer un
+   jeton (usage unique, 1 h), puis sur le poste (administrateur) :
+   ```powershell
+   .\disviewer-agent.exe -enroll -server https://SERVEUR:443 -token JETON
+   .\disviewer-agent.exe -install
+   ```
+   Ou `deploy\install.ps1 -Server https://SERVEUR:443 -Token JETON`, qui
+   copie l'agent dans `C:\Program Files\DisViewer`, enrôle, installe et
+   démarre le service.
+3. **Alternative GPO/Intune/SCCM** : `deploy\provision.ps1` crée un fichier
+   JSON de pré-provisionnement (certificat + clé du poste) ; l'agent l'importe
+   avec `-import fichier.json -server https://SERVEUR:443`, installe la clé
+   dans le magasin Windows et supprime le fichier. Voir
+   `deploy/GPO-Intune-SCCM.md`.
 
-Une barre latérale à gauche, avec une icône par entrée, donne accès à trois onglets :
+Stockage protégé : la clé privée RSA du client est importée dans un
+conteneur de clés machine Windows (`CryptoAPI`, `PROV_RSA_AES`,
+`CRYPT_MACHINE_KEYSET`) ; seul le certificat public est écrit dans
+`%ProgramData%\DisViewer\agent.crt`. Rien n'est stocké en clair.
 
-- **Clients** (onglet d'ouverture) : tableau complet de tous les clients (statut, utilisateur,
-  système, provenance, IP, ping, inactivité, fenêtre active, connexion).
-  Chaque ligne a une case à cocher ; la case de l'en-tête coche ou décoche
-  tous les clients connectés. La barre de sélection indique le nombre de
-  clients cochés et propose « Envoyer un message » (un seul message pour
-  tous les clients cochés) et « Tout décocher ».
-  Un double-clic sur une ligne, ou un clic droit puis « Ouvrir le client »,
-  ouvre une fenêtre flottante pour ce client, comme une fenêtre Windows. On
-  peut en ouvrir plusieurs à la fois : chaque fenêtre se déplace par sa
-  barre de titre (« Control : [poste / utilisateur], Socket : [id]. »),
-  se redimensionne par son coin, se réduit avec « — », s'agrandit avec
-  « □ » ou par un double-clic sur sa barre de titre. Chaque fenêtre a un
-  seul menu à gauche, avec une icône par fonction (dossier pour Fichiers,
-  globe pour Réseau, etc.).
-  Une barre des tâches
-  en bas de l'onglet Clients liste les fenêtres ouvertes : un clic amène la
-  fenêtre au premier plan (ou la réduit), « × » la ferme, « Tout fermer »
-  ferme toutes les fenêtres. Les fenêtres restent dans l'onglet Clients.
-  Sous la barre de titre : « Reconnecter » (relance la connexion de
-  l'agent) et « Mettre à jour » (mise à jour signée, voir plus bas).
-  Chaque fenêtre a ses propres fonctions :
-  - **Message** : un message à envoyer ; il s'affiche dans une boîte de
-    dialogue Windows sur le poste.
-  - **Système** : charge processeur et mémoire vive en direct (jauges et
-    courbe des 60 derniers relevés, un point toutes les 2 s) et infos du
-    poste (version de Windows, processeur, cœurs, mémoire, IP locale, MAC,
-    démarré depuis, résolution, domaine, disques).
-  - **Processus**, **Services**, **Démarrage**, **Réseau** : listes avec un
-    bouton « Actualiser ». Réseau = connexions TCP et UDP (IPv4) avec le
-    processus propriétaire (lecture seule). Processus : bouton « Terminer »
-    pour arrêter un processus. Services : boutons « Démarrer » / « Arrêter ».
-    Démarrage = clés Run du registre et dossiers Démarrage, avec un bouton
-    « Supprimer » par entrée. Chaque modification demande l'accord de la
-    personne au poste.
-  - **Fichiers** : parcourir un dossier du poste, télécharger un fichier
-    (bouton « Télécharger »), envoyer un fichier (max 3 Mo) dans le dossier
-    affiché ou supprimer un fichier ou un dossier vide (bouton « Supprimer »).
-    La liste d'un dossier, la lecture, l'écriture et la suppression
-    demandent l'accord de la personne au poste. La suppression des dossiers
-    système (`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
-    `C:\Users`, `C:\ProgramData`) est toujours refusée.
-  - **Écran** : image de l'écran du poste (800 px de large, une image par
-    seconde, image seule sans contrôle souris ni clavier). La personne au
-    poste doit accepter ; un bandeau et un bouton « Arrêter l'action »
-    apparaissent sur son écran.
-  - **Terminal** : exécuter une commande (`cmd.exe /c`) et voir la sortie
-    (64 Ko et 15 s maximum). La personne au poste doit accepter ; la
-    commande est visible et journalisée.
-  - **Notes** : note interne sur le poste (enregistrée côté serveur).
-  - **Journal** : dernières actions envoyées à ce client et réponses de la
-    personne au poste.
-  Pour plusieurs clients cochés, « Envoyer un message » ouvre une petite
-  fenêtre séparée : message groupé et « Reconnecter » pour tous les clients
-  cochés.
-- **Builder** : création du client (adresse, port, mutex avec bouton
-  « Générer », mot de passe de connexion des clients avec bouton « Générer »,
-  rappel de la sécurité TLS/mot de passe, compilation, téléchargement de
-  l'exécutable Windows). Le mot de passe existant n'est jamais affiché. Le
-  champ vide réutilise le mot de passe saisi dans cette session (Paramètres
-  ou Builder) ; s'il est vide et qu'aucun mot de passe n'a été saisi, le
-  Builder demande de le saisir. Un mot de passe saisi (4 à 64 caractères :
-  lettres, chiffres, point, tiret, souligné) est enregistré sur le serveur
-  après une compilation réussie, puis intégré au client compilé.
-- **Paramètres** : mot de passe de connexion des clients (champ « Mot de
-  passe de connexion des clients » vide avec le texte « •••••••• (défini) »,
-  bouton « Générer », bouton « Enregistrer »). Le mot de passe enregistré
-  n'est jamais réaffiché : saisis-en un nouveau pour le changer. 4 à 64
-  caractères : lettres, chiffres, point, tiret, souligné. Chaque client
-  compilé l'intègre automatiquement.
+DPAPI : le conteneur de clés machine est protégé par Windows (DPAPI machine
+pour les clés utilisateur du compte service). Aucun fichier de clé privée en
+clair n'est conservé.
 
-L'interface s'ouvre directement, sans mot de passe. La console (interface et
-routes d'administration) n'accepte que les adresses autorisées par
-`CONSOLE_ALLOW` (par défaut la machine locale). Les routes des clients
-(`/api/client/stream`, `status`, `download`, `update`, `report` POST) exigent
-le mot de passe de connexion (en-tête `X-Client-Key`, ou `&key=…` pour les
-anciens clients).
+Révocation : dans la fenêtre d'un poste (admin), **Révoquer le poste** ou
+`POST /api/revoke { id }`. Le certificat est refusé immédiatement (`403`) à
+la requête suivante ; l'événement est audité.
 
-Pages et points d'entrée :
+## Service Windows et modes de l'agent
 
-- `/` : interface.
-- `GET /api/security` : état TLS et empreinte SHA-256 du certificat.
-- `GET /api/settings` : indique seulement si un mot de passe est défini
-  (`{"ok": true, "hasPassword": true}`) ; le mot de passe n'est jamais renvoyé.
-- `POST /api/settings` (`{"password": …}`) : enregistre un nouveau mot de passe
-  de connexion des clients (onglet Paramètres).
-- `GET /api/events` : flux temps réel pour l'interface.
-- `GET /api/client/stream` : flux permanent d'un client (`ver` : version de l'agent).
-- `GET /api/client/status` : infos envoyées par le client toutes les 2 s.
-- `GET /api/mutex` : génère un nom de mutex aléatoire (32 caractères
-  hexadécimaux).
-- `POST /api/build` : compile le client
-  (`{"host": ..., "port": ..., "mutex": ..., "password": ...}`). Le mot de
-  passe est intégré à l'exécutable compilé, puis enregistré comme mot de
-  passe de connexion des clients si la compilation réussit (en cas d'échec,
-  l'ancien mot de passe reste valable).
-- `POST /api/client/command` : met un ordre en attente pour un ou plusieurs
-  clients connectés ; réponse `{"ok": true, "sent": [...], "offline": [...]}`.
-  Chaque client reçoit l'ordre dans la réponse de son prochain statut
-  (toutes les 2 s). Actions :
-  - `message` : `text`
-  - `collect` : `kind` = `info`, `procs`, `svc`, `startup`, `net`, `files`
-    (`path` pour `files`)
-  - `reconnect`
-  - `fileget` : `path` (lecture d'un fichier sur le poste, max 3 Mo)
-  - `filedel` : `path` (supprime un fichier ou un dossier vide)
-  - `kill` : `pid` (arrête un processus)
-  - `svc` : `name` (nom du service), `op` = `start` ou `stop`
-  - `startupdel` : `scope`, `name`, `path` (retire une entrée de démarrage)
-  - `shell` : `text` (commande, 64 Ko et 15 s maximum)
-  - `screen` : `state` = `start` ou `stop`
-  - `update` (mise à jour signée)
-- `POST /api/client/report?id=&kind=&name=` : un client envoie un rapport
-  (collecte, sortie de commande, fichier, image BMP, avis), avec l'en-tête
-  `X-Client-Key`. Dernier rapport gardé par client et par type. Les routes
-  clients exigent le mot de passe de connexion des clients (en-tête
-  `X-Client-Key`, ou `&key=` pour les anciens clients).
-- `GET /api/client/report?id=&kind=` : récupère le dernier rapport.
-- `POST /api/client/fileput?id=&dir=&name=` : envoie un fichier (corps brut,
-  max 3 Mo) vers le poste ; le client le télécharge avec
-  `GET /api/client/download?token=...` après accord de la personne au poste.
-- `GET /api/client/note?id=` et `POST /api/client/note` : note interne.
-- `GET /api/client/audit?id=` : journal des actions de ce client.
-- `GET /api/client/update?id=&server=&mutex=` : compile un client pour le
-  serveur et le mutex du poste, signe l'exécutable et renvoie
-  `[signature RSA 256 octets][exécutable]`.
-- `GET /api/clients` : liste des clients au format JSON (dont `cpuPercent`,
-  `memUsedMb`, `memTotalMb`).
+- Installation : `disviewer-agent.exe -install` (droits administrateur) →
+  service `DisViewerAgent`, nom affiché `DisViewer Agent`, compte
+  `LocalSystem`, démarrage automatique, redémarrage automatique sur échec
+  (`5 s`, `15 s`, `60 s`, remise à zéro après 24 h), description en français.
+  L'agent est enregistré avec l'argument `-service` (utilisé par le
+  gestionnaire de services).
+- Plus de fenêtre principale, plus d'icône de notification, plus de watchdog
+  séparé (le redémarrage est assuré par le gestionnaire de services).
+- Modes en ligne de commande :
 
-## Compiler le client (Windows uniquement)
+| Commande | Rôle |
+| --- | --- |
+| `-enroll -server URL -token JETON [-name NOM]` | enrôlement à usage unique. |
+| `-import fichier.json -server URL [-name NOM]` | import d'un pré-provisionnement GPO/Intune. |
+| `-install` | installe le service et le démarre. |
+| `-uninstall` | arrête et supprime le service, le certificat, le conteneur de clé et les fichiers de données. |
+| `-service` | mode service (appelé par le SCM). |
+| `-console` | mode débogage au premier plan (même boucle, sans service). |
+| `-version` | affiche la version. |
+| `-banner`, `-message`, `-apply-update` | processus aides internes (ne pas lancer à la main). |
 
-Il faut le compilateur w64devkit (gcc pour Windows). Dans le dossier `client` :
+- Données locales : `%ProgramData%\DisViewer\` (`agent.ini`, `agent.crt`,
+  `journal.log`, `health.txt`).
+- **Mise à jour** : l'ordre `update` télécharge un paquet signé, vérifie
+  signature + version minimale, écrit `disviewer-agent.exe.new`, puis lance
+  le processus aide `-apply-update` qui arrête le service, remplace
+  l'exécutable, redémarre et vérifie `health.txt` (version + service
+  `RUNNING`) ; en cas d'échec, il restaure l'ancienne version et redémarre.
 
-```bat
-gcc -Os -s -mwindows -o disviewer-client.exe main.c config.c system.c net.c actions.c ui.c -lwinhttp -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt -lcrypt32
+## Transport : polling avec jitter
+
+- L'agent **demande** ; le serveur ne pousse rien vers les postes. Aucune
+  connexion entrante, aucun flux SSE côté agent.
+- `POST /api/checkin` (mTLS) : fréquence de base **aléatoire entre 2 et
+  5 minutes** (`120 + random_u32() % 181` secondes, générateur système
+  `BCryptGenRandom`).
+- Pendant une action interactive (partage d'écran, terminal) ou tant que des
+  ordres sont en attente / viennent d'être exécutés : re-check-in toutes les
+  **2 secondes** (pour récupérer « stop » et écouler la file), puis retour à
+  l'intervalle aléatoire.
+- Le serveur considère un poste en ligne si son dernier check-in a moins de
+  7 minutes.
+- Commandes groupées conservées : `POST /api/command { ids: [...], action }`
+  dépose un ordre par poste (chacun avec son `cmdId`), exécuté au prochain
+  check-in.
+
+## Fonctions et consentement
+
+Fonctions conservées : message, inventaire système/logiciel, processus,
+services, démarrage, réseau, fichiers (liste, lecture, écriture,
+suppression), terminal (64 Ko / 15 s), écran (1 image/s, sans contrôle),
+connexion/reconnexion, notes internes, journal, mise à jour.
+
+**Politique de consentement** (`Paramètres → Politique et sécurité`) :
+
+- `visible` (défaut) : avant chaque action sensible (fichiers, terminal,
+  écran, gestion du poste, mise à jour), l'agent affiche dans la session de
+  l'utilisateur connecté un **bandeau** « DisViewer — administration à
+  distance » avec un bouton **« Arrêter l'action »**. Le bouton arrête le
+  partage d'écran et la commande en cours. Le bandeau est lancé par un
+  processus aide dans la session active (`WTSQueryUserToken` +
+  `CreateProcessAsUserW`) ; sans session utilisateur active, l'action est
+  journalisée « bandeau impossible » et continue.
+- `silent` : **uniquement si la politique le dit explicitement** (case de
+  confirmation + `confirmSilent: true` côté API, événement d'audit). Aucun
+  bandeau, aucun bouton d'arrêt local ; les actions restent journalisées sur
+  le serveur et sur le poste. Voir SECURITY.md pour ce que cela implique.
+
+Chaque action est journalisée :
+- serveur : `data/audit.log` (acteur = opérateur, rôle, IP, action, poste,
+  détail, résultat, `prev`/`hash`), ex. `lecteur (reader)` ne peut rien
+  envoyer ; `Le journal d'un poste` (`GET /api/client/audit?id=`) est
+  consultable dans la fenêtre du client (onglet Journal) ;
+- poste : `%ProgramData%\DisViewer\journal.log` (ordres reçus, actions,
+  résultats, refus, arrêts demandés).
+
+## Mises à jour signées
+
+1. La console envoie l'ordre `update` (ou le poste est mis à jour après
+   changement de `agentVersion`).
+2. L'agent appelle `GET /api/client/update` (mTLS). Le serveur compile
+   l'agent avec `APP_VERSION = agentVersion` et
+   `MIN_VERSION = minVersion` de la politique, puis signe le paquet avec
+   `data/update-key.pem` (RSA-2048, PKCS#1 v1.5, SHA-256).
+3. Format du paquet : `[signature 256 octets]["DVUP1"][longueur version u16
+   LE][version][longueur minVersion u16 LE][minVersion][exécutable]`.
+4. Contrôles côté agent : signature RSA valide avec `UPDATE_N/E` (refus si
+   clé absente ou signature invalide), magie `DVUP1`, version ≥ version
+   minimale de l'en-tête **et** ≥ version minimale reçue au check-in
+   (`MIN_VERSION` compilée en repli). La version proposée par le serveur doit
+   aussi être ≥ `minVersion` (sinon `409`).
+5. Remplacement + rollback : voir plus haut. Un échec de démarrage du nouveau
+   service restaure l'ancienne version.
+
+## Référence API
+
+Toutes les routes sont en HTTPS. `JSON` = `Content-Type: application/json`.
+
+| Méthode | Route | Auth | Rôle | Description |
+| --- | --- | --- | --- | --- |
+| POST | `/api/login` | aucune | — | `{ password, totp, username? }` → cookie de session `{ ok, authenticated, role }`. |
+| POST | `/api/logout` | session | tous | Déconnexion, efface le cookie. |
+| GET | `/api/session` | cookie | — | `{ authenticated, role, username }`. |
+| POST | `/api/enroll` | jeton | — | `{ token, hostname, os, arch }` → `{ id, cert, ca, serial, key }` (jeton à usage unique, 1 h). |
+| POST | `/api/enroll-token` | session | operator+ | Crée un jeton d'enrôlement à usage unique (`{ expiresInSec? }`). |
+| POST | `/api/enroll/preprovision` | session | admin | `{ hostname, os, arch, name? }` → même réponse que `/api/enroll` (GPO/Intune). |
+| POST | `/api/checkin` | mTLS | agent | `{ id, name, version, ... }` → `{ command \| null, consentMode, minVersion }`. |
+| POST | `/api/result` | mTLS | agent | `{ id, cmdId, kind, name?, output, encoding? }` → `{ ok }`. |
+| GET | `/api/client/download?token=` | mTLS | agent | Télécharge un fichier déposé par la console. |
+| GET | `/api/client/update` | mTLS | agent | Paquet de mise à jour signé. |
+| GET | `/api/clients` | session | tous (lecture) | Liste des postes (statut en ligne, version, révocation, ...). |
+| GET | `/api/events` | session | tous | Flux SSE **pour les navigateurs** (pas les agents). |
+| POST | `/api/command` | session | operator+ | `{ ids: [...], action, ... }` → `{ ok, sent, offline }` (400 si aucun id, 403 pour un lecteur). |
+| POST | `/api/client/fileput?id=&dir=&name=` | session | operator+ | Dépose un fichier (max 3 Mo, corps binaire brut) à écrire sur un poste. |
+| GET | `/api/client/report?id=&kind=` | session | tous | Dernier rapport (`screen`, `file`, `shell`, `info`, ...). |
+| GET/POST | `/api/client/note?id=` | session | tous / operator+ | Note interne (GET `?id=`, POST `{ id, text }`). |
+| GET | `/api/client/audit?id=` | session | tous | 60 dernières entrées d'audit du poste (avec acteur). |
+| GET | `/api/audit/verify` | session | admin | Vérifie la chaîne d'audit (`{ ok, valid, entries, lastHash }`). |
+| GET/POST | `/api/settings` | session | tous / admin | Politique : `{ consentMode, minVersion, agentVersion }` ; `silent` exige `confirmSilent: true`. |
+| GET | `/api/users` | session | admin | Liste des comptes. |
+| POST | `/api/users` | session | admin | Crée / modifie un compte (`{ username, password, role }` ; secret TOTP renvoyé à la création). |
+| POST | `/api/users/delete` | session | admin | `{ username }` (dernier admin protégé). |
+| POST | `/api/revoke` | session | admin | `{ id }` → révoque le certificat du poste. |
+| POST | `/api/build` | session | operator+ | `{ host, port, mutex }` → exécutable agent compilé. |
+| GET | `/api/mutex` | session | tous | Nom de mutex aléatoire. |
+| GET | `/api/security` | session | tous | `{ ok, tls, fingerprint, agentVersion }`. |
+
+Actions acceptées par `/api/command` : `message`, `collect` (`info`,
+`procs`, `svc`, `startup`, `net`, `files`), `kill`, `svc` (`start`/`stop`),
+`filedel`, `startupdel`, `fileget`, `fileput` (via l'API fichier), `shell`,
+`screen` (`start`/`stop`), `update`, `reconnect`.
+
+Les routes `/api/client/stream`, `/api/client/status`,
+`/api/client/command` et le paramètre `&key=` de la 1.x sont **supprimés**
+(401 sans session, 404 ou 405 avec session). `GET /api/events` est un flux SSE réservé aux **navigateurs**
+(session requise), jamais utilisé par les agents.
+
+## Déploiement, désinstallation, signature
+
+Tout est dans `deploy/` :
+
+- `install.ps1` : copie dans `C:\Program Files\DisViewer`, enrôlement (jeton
+  ou fichier de pré-provisionnement), installation + démarrage du service.
+- `uninstall.ps1` : arrêt/suppression du service, suppression du certificat
+  (magasin `LocalMachine\MY`), du conteneur de clé machine, des fichiers
+  `%ProgramData%\DisViewer` et du dossier d'installation.
+- `provision.ps1` : pré-provisionnement d'un poste (GPO/Intune/SCCM).
+- `disviewer-agent.wxs` : source MSI WiX v3 (optionnelle ; le service est
+  installé avec `-service`).
+- `GPO-Intune-SCCM.md` : procédures GPO, Intune et SCCM, pare-feu, contrôles.
+- `SIGNING.md` : signature Authenticode de l'agent et de l'installeur,
+  ressources produit (nom, éditeur, version, icône), chemin standard,
+  SmartScreen, réputation, faux positifs, rotation du certificat.
+
+## Sécurité, audit, rotation
+
+Voir [SECURITY.md](SECURITY.md) : modèle de menace, ce qui est protégé, ce qui
+ne l'est pas, implications du mode silencieux, rotation des clés, certificats
+et secrets.
+
+Points clés :
+
+- audit chaîné SHA-256 (`prev`, `seq`, `hash`), rotation par fichiers
+  (`audit.log.1`, `audit.log.2`, ...) **sans suppression** ; vérification via
+  `GET /api/audit/verify` (bouton dans Paramètres) ;
+- secrets : aucun mot de passe ni secret TOTP en clair dans `data/` ; clés
+  privées PEM avec permissions `0600` (à restreindre par ACL Windows) ;
+  clé privée client uniquement dans le conteneur machine Windows ;
+- aucune donnée n'est envoyée à un tiers (géolocalisation désactivée par
+  défaut) ;
+- certificat TLS : auto-signé épinglé en labo, certificat d'AC en production
+  (`DISVIEWER_TLS_CERT`/`KEY`).
+
+## Tests et dépannage
+
+```bash
+node --check server.js && node --check public/app.js
+# Compilation de l'agent (Linux avec llvm-mingw ou Windows avec w64devkit) :
+x86_64-w64-mingw32-gcc -Os -s -mwindows -include build_config.h -Wall -Wextra ^
+  -o disviewer-agent.exe client/main.c client/config.c client/system.c client/net.c ^
+  client/cert.c client/actions.c client/ui.c ^
+  -lwinhttp -lwtsapi32 -luserenv -lshell32 -ladvapi32 -lgdi32 -luser32 -liphlpapi -lbcrypt -lcrypt32
 ```
 
-Résultat : un seul fichier d'environ 50 Ko.
-L'exécutable n'utilise que des fichiers déjà présents dans Windows 10/11
-(`WINHTTP.dll`, `USER32.dll`, `GDI32.dll`, `SHELL32.dll`, `ADVAPI32.dll`,
-`IPHLPAPI.dll`, `BCRYPT.dll`, `CRYPT32.dll`, `KERNEL32.dll`, le runtime C
-universel). Rien d'autre à installer sur l'ordinateur cible.
+Le Builder du serveur génère `build_config.h` et utilise exactement ces
+options (zéro avertissement avec `-Wall -Wextra`).
 
-Les clients créés par le Builder reçoivent à la compilation l'adresse, le
-mutex, l'empreinte TLS du serveur (`TLS_PIN`), le mot de passe de connexion
-(`CLIENT_PASSWORD`) et la clé publique de vérification des mises à jour (les
-clés privées restent sur le serveur et ne sont jamais envoyées).
+Vérifications rapides (serveur de test sur `PORT=3455`) :
 
-Cette ligne de commande manuelle ne définit ni `TLS_PIN` ni
-`CLIENT_PASSWORD` : le client ainsi compilé est refusé par le serveur
-sécurisé (401). Pour un client utilisable, passe par le Builder, ou ajoute
-les deux `-D` (`-DTLS_PIN=\"…\" -DCLIENT_PASSWORD=\"…\"`, valeurs lues
-dans la console et dans le champ du Builder).
-
-Le client vérifie le certificat du serveur : il accepte la poignée de main
-(auto-signée) puis compare l'empreinte SHA-256 du certificat reçu avec
-`TLS_PIN`. Un certificat différent est refusé (l'empreinte est vérifiée pour
-chaque requête). Sans `TLS_PIN`, le client n'accepte que `http://`.
-
-## Lancer le client (Windows)
-
-Double-clique sur `disviewer-client.exe`, ou en ligne de commande :
-
-```bat
-disviewer-client.exe -server https://192.168.1.10:3000 -name "PC Bureau"
+```bash
+# 1) Session sans cookie refusée
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:3455/api/clients   # 401
+# 2) Connexion (mot de passe + TOTP)
+CODE=$(node -e '/* TOTP base32 du compte */')
+curl -sk -c jar -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"admin\",\"password\":\"...\",\"totp\":\"$CODE\"}" \
+  https://127.0.0.1:3455/api/login                                               # 200 + Set-Cookie
+# 3) Poste sans certificat refusé
+curl -sk -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
+  -d '{"id":"x","name":"x","version":"2.0.0"}' https://127.0.0.1:3455/api/checkin  # 401
+# 4) Jeton d'enrôlement, enrôlement, mTLS (curl --cert client.pem --key client.key)
+#    puis révocation : /api/checkin -> 403 « Certificat révoqué. »
+# 5) Lecteur : POST /api/command -> 403 ; GET /api/clients -> 200
+# 6) Audit : GET /api/audit/verify -> {"ok":true,"valid":true,...}
 ```
 
-- `-server` : adresse du serveur web (ou variable `DISVIEWER_SERVER`). Sans
-  port, `https://` utilise le port 443 et `http://` le port 80.
-- `-name` : nom affiché dans l'interface (défaut : nom de l'ordinateur).
+Sur Windows :
 
-Une petite fenêtre s'ouvre : « DisViewer — client », l'état de la connexion
-(« Connecté — en attente d'ordres · 12 ms ») et deux boutons :
+```powershell
+sc.exe query DisViewerAgent
+Get-Content C:\ProgramData\DisViewer\journal.log -Tail 30
+Get-Content C:\ProgramData\DisViewer\health.txt
+```
 
-- **Quitter et fermer** : déconnecte le client et arrête tout. Si le mode
-  persistance était actif, il est désactivé (plus de démarrage avec Windows,
-  plus de redémarrage automatique).
-- **Mode persistance** : active ou désactive ces trois comportements :
-  - le client reste en arrière-plan, avec une icône près de l'heure
-    (double-clic pour rouvrir la fenêtre, clic droit pour rouvrir ou quitter) ;
-  - il démarre tout seul à l'ouverture de session Windows (valeur `DisViewer`
-    dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) ;
-  - il redémarre tout seul s'il est arrêté (un petit processus surveillant
-    le relance s'il disparaît).
+Dépannage :
 
-Une seule instance par poste : si un client avec le même mutex tourne déjà,
-un second lancement s'arrête immédiatement (mutex Windows).
+- **Le bandeau ne s'affiche pas** : aucune session utilisateur active
+  (verrouillage, service sans utilisateur connecté) → journal local
+  « Bandeau impossible ». La politique silencieuse n'affiche jamais de
+  bandeau.
+- **Enrôlement refusé** : jeton expiré (1 h), déjà utilisé, ou adresse/port
+  inaccessible en sortie. Vérifier le pare-feu et l'empreinte TLS (recompiler
+  l'agent si le certificat serveur a changé).
+- **Check-in 401** : certificat absent/expiré ou poste non enrôlé ; relancer
+  `-enroll` ou `-import`.
+- **Check-in 403** : poste révoqué → ré-enrôler après révocation.
+- **Port 443 déjà pris** : utiliser `PORT=8443` et compiler l'agent avec ce
+  port.
+- **Géolocalisation** : désactivée par défaut ; `DISVIEWER_GEO=1` pour
+  l'activer.
 
-La croix de la fenêtre quitte le client, comme le bouton « Quitter et fermer ».
+## Arborescence
 
-Au retour de veille de l'ordinateur, le client se reconnecte immédiatement,
-sans attendre.
+```
+server.js                 Serveur HTTPS, auth console, mTLS, audit, API
+public/                   Console web (index.html, app.js, style.css)
+client/
+  main.c                  Modes, service Windows, installation, update/rollback
+  config.c                Arguments, agent.ini, journal local
+  system.c                Infos Windows, JSON, base64, aléa
+  cert.c                  Enrôlement, clé machine CryptoAPI, certificat store
+  net.c                   WinHTTP mTLS, polling /api/checkin, résultats
+  actions.c               Ordres (fichiers, shell, écran, services, mise à jour)
+  ui.c                    Bandeau « Arrêter l'action », messages
+deploy/                   Scripts PowerShell, source MSI WiX, guides GPO/signature
+compiler/                 w64devkit (gcc) pour le Builder (non versionné)
+data/                     Données locales du serveur (non versionné)
+SECURITY.md               Modèle de menace, limites, rotation
+CHANGELOG.md              Historique des versions
+```
 
-## Accord de la personne au poste et journal
-
-Les actions sensibles demandent l'accord de la personne devant l'ordinateur :
-liste, lecture, écriture ou suppression de fichiers, arrêt d'un processus,
-démarrage ou arrêt d'un service, suppression d'une entrée de démarrage,
-commandes à distance, partage d'écran et mise à jour. L'accord est demandé par une boîte de dialogue Windows au premier
-plan, avec « Non » par défaut. Il est redemandé à chaque nouvelle session
-(reconnexion ou redémarrage du client) et reste valable pour la session en
-cours. Un refus est envoyé au journal et l'action n'est pas faite.
-
-Pendant un partage d'écran ou une commande, la fenêtre du client s'affiche
-avec la mention « Partage d'écran en cours » ou « Commande à distance en
-cours » et un bouton **Arrêter l'action** : il arrête l'action en cours et
-annule les accords de la session. « Quitter et fermer » arrête tout.
-
-Chaque demande et chaque réponse sont inscrites :
-- dans le journal local du poste : `%LOCALAPPDATA%\DisViewer\journal.log` ;
-- dans le journal du serveur : `data/audit.log`, visible dans l'onglet
-  **Journal** de la fenêtre client.
-
-## Mise à jour signée
-
-Le serveur génère au premier démarrage une clé RSA 2048
-(`data/update-key.pem`). À la demande, il compile un client pour l'adresse du
-serveur et le mutex du poste, signe l'exécutable (RSA PKCS#1 v1.5, SHA-256)
-et renvoie la signature suivie de l'exécutable. Le client vérifie la
-signature avec la clé publique intégrée à la compilation ; si elle est
-invalide, la mise à jour est refusée. Si elle est valide et acceptée par la
-personne au poste, l'ancien exécutable est renommé `.old`, le nouveau prend
-sa place et le client redémarre avec les mêmes arguments.
-
-Garde `data/update-key.pem` : sans cette clé, les clients déjà déployés ne
-peuvent plus recevoir de mise à jour. Une mise à jour n'est possible que si
-le Builder (gcc) est disponible sur le serveur.
-
-## Infos affichées dans l'interface
-
-- **Client** : nom de l'ordinateur (ou `-name`) et identifiant.
-- **Statut** : En attente / Hors ligne.
-- **Utilisateur** : compte Windows de la personne.
-- **Système** : Windows 11, Windows 10, Windows 8.1, Windows 8, Windows 7,
-  avec l'architecture (amd64, arm64…) et la version de l'agent (ex. « agent v1.0.0 »).
-  Un ancien client qui n'envoie pas de version est marqué « agent inconnu ».
-- **Provenance** : pays déduit de l'adresse IP, avec son drapeau.
-  Les adresses locales (127.0.0.1, 192.168.x.x, 10.x.x.x…) sont marquées
-  « Réseau local ». La géolocalisation est désactivée par défaut (colonne
-  vide). Pour les adresses publiques, elle s'active avec `DISVIEWER_GEO=1` :
-  le serveur interroge alors le service gratuit ip-api.com (Internet requis
-  sur la machine du serveur).
-- **Adresse IP** : adresse du client vue par le serveur.
-- **Ping** : temps d'aller-retour de la requête de statut, en millisecondes.
-- **Inactivité** : temps depuis la dernière action souris ou clavier (Windows seulement).
-- **Fenêtre active** : titre de la fenêtre au premier plan (Windows seulement).
-  Affiche « Inconnu » si le programme est protégé (lancé en administrateur).
-- **Connexion** : durée depuis la connexion, ou depuis la déconnexion.
-
-## Comment ça marche
-
-- Le client ouvre une requête HTTPS permanente vers `/api/client/stream`.
-  La version de l'agent (`APP_VERSION` dans `client/client.h`) est envoyée
-  dans l'adresse de ce flux, à chaque connexion.
-- Chaque requête du client porte le mot de passe de connexion dans l'en-tête
-  `X-Client-Key` (les anciens clients l'envoient encore dans l'adresse avec
-  `key`).
-- Toutes les 2 secondes, il envoie `/api/client/status` avec le nom
-  d'utilisateur, le temps d'inactivité, la fenêtre active, le ping mesuré et
-  la charge processeur / mémoire (`cpu`, `mem`, `memtot` en Mo).
-- Les ordres autres que le message (listes, fichiers, terminal, écran,
-  mise à jour) sont exécutés par `client/actions.c`. Les résultats sont
-  renvoyés par `POST /api/client/report`.
-- Le serveur envoie les événements au format SSE (texte simple).
-- L'interface du navigateur écoute `/api/events` et se met à jour en direct.
-- Si le flux d'un client se ferme, son statut passe à « Hors ligne ».
-- Les ordres sont mis en attente par le serveur, puis remis au client dans
-  la réponse de `/api/client/status` (toutes les 2 s). Le client affiche le
-  message dans une boîte de dialogue Windows et exécute les autres ordres.
-- Les clients hors ligne depuis plus de 7 jours sont retirés de la liste.
-- Les rapports d'un client sont effacés quand il se déconnecte.
-- La mise hors tension / redémarrage du poste (étape 7 du plan) n'est pas
-  incluse dans cette version.
-- Une seule compilation du Builder tourne à la fois (sinon : réponse 429).
-- `GET /api/clients` renvoie la liste au format JSON.
+Le zip `disviewer.zip` (gitignoré) contient le nécessaire (serveur, interface,
+client, déploiement, documentation, hors `data/`, `client/*.exe`, `compiler/*`).
