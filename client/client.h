@@ -1,14 +1,15 @@
 /*
- * DisViewer - client executable Windows.
+ * DisViewer - agent Windows (service).
  *
  * Decoupage du code :
- *   main.c    : point d'entree (options, mutex, demarrage)
- *   config.c  : options de la ligne de commande, adresse, identite
- *   system.c  : infos Windows (ordinateur, utilisateur, systeme, activite)
- *               et petits utilitaires (texte, large, heure)
- *   net.c     : WinHTTP (flux SSE, envoi du statut, threads)
+ *   main.c    : point d'entree (modes), service Windows, installation,
+ *               enrolement, mise a jour (aide au remplacement + rollback)
+ *   config.c  : arguments, adresse du serveur, configuration locale (agent.ini)
+ *   system.c  : infos Windows et utilitaires (texte, JSON, base64, heure)
+ *   cert.c    : certificat client mTLS (enrolement, magasin Windows, cle machine)
+ *   net.c     : WinHTTP (mTLS, polling /api/checkin, /api/result, mises a jour)
  *   actions.c : ordres du serveur (listes, fichiers, terminal, ecran, mise a jour)
- *   ui.c      : fenetre, icone pres de l'heure, persistance, surveillant
+ *   ui.c      : bandeau local « Arreter l'action » et message (session utilisateur)
  */
 #ifndef DISVIEWER_CLIENT_H
 #define DISVIEWER_CLIENT_H
@@ -42,17 +43,22 @@
 #endif
 
 #ifndef DEFAULT_SERVER
-#define DEFAULT_SERVER "https://localhost:3000"
+#define DEFAULT_SERVER "https://localhost:443"
 #endif
 /* Nom du mutex (une seule instance par poste). Le Builder en genere un
    a la compilation ; cette valeur est le nom par defaut. */
 #ifndef DEFAULT_MUTEX
-#define DEFAULT_MUTEX "DisViewerClientInstance"
+#define DEFAULT_MUTEX "DisViewerAgent"
 #endif
 
 /* Version du client : envoyee au serveur et affichee dans l'interface. */
 #ifndef APP_VERSION
-#define APP_VERSION "1.0.0"
+#define APP_VERSION "2.0.0"
+#endif
+
+/* Version minimale exigee par la politique serveur (valeur de repli). */
+#ifndef MIN_VERSION
+#define MIN_VERSION "2.0.0"
 #endif
 
 /* Cle publique de verification des mises a jour (RSA, base64url).
@@ -70,61 +76,85 @@
 #define TLS_PIN ""
 #endif
 
-/* Mot de passe de connexion au serveur : envoye dans l'en-tete HTTP
-   X-Client-Key de chaque requete du client (jamais dans l'URL).
-   Defini dans l'onglet Parametres et integre a la compilation par le Builder. */
-#ifndef CLIENT_PASSWORD
-#define CLIENT_PASSWORD ""
-#endif
+#define SERVICE_NAME L"DisViewerAgent"
+#define SERVICE_DISPLAY L"DisViewer Agent"
+#define SERVICE_DESCRIPTION L"Agent d'administration DisViewer (connexions sortantes, certificat client)."
 
-#define RETRY_DELAY_SEC 2
-#define STATUS_INTERVAL_SEC 2
+#define POLL_MIN_SEC 120
+#define POLL_MAX_SEC 300
+#define BUSY_POLL_SEC 2
+#define RETRY_DELAY_SEC 5
 
-/* Codes d'etat affiches dans la fenetre. */
-#define STATUS_CONNECTING 0
-#define STATUS_STANDBY 1
-#define STATUS_RETRY 2
+typedef enum {
+    MODE_NONE = 0,
+    MODE_SERVICE,
+    MODE_CONSOLE,
+    MODE_ENROLL,
+    MODE_INSTALL,
+    MODE_UNINSTALL,
+    MODE_BANNER,
+    MODE_MESSAGE,
+    MODE_APPLY_UPDATE,
+    MODE_IMPORT,
+    MODE_VERSION,
+    MODE_HELP
+} RunMode;
 
 typedef struct {
-    const char *server;
-    const char *name;
-    int tray;
-    long watchdog_pid;
-    int help;
+    RunMode mode;
+    wchar_t server[512];
+    wchar_t token[256];
+    wchar_t name[128];
+    wchar_t arg1[2048];
+    wchar_t arg2[512];
+    wchar_t arg3[512];
+    wchar_t arg4[64];
     int bad;
 } Options;
 
-/* Etat du client. L'identite est fixee au demarrage.
- * Seuls gen et active_gen changent entre threads (toujours avec Interlocked). */
+/* Etat de l'agent. Rempli au demarrage (config + certificat). */
 typedef struct {
     char id[32];
     char host[256];
     int port;
     int tls;
     char server[512];
+    char name[128];
+    char mutex[80];
     char user[64];
-    char stream_path[1024];
+    char consent_mode[16];
+    char min_version[24];
+    char active_cmd[40];
     wchar_t whost[256];
     wchar_t w_server[512];
     wchar_t w_name[256];
     wchar_t exe_path[MAX_PATH];
-
-    /* gen : numero de la connexion demandee.
-     * active_gen : numero de la connexion etablie (0 si aucune). */
-    LONG gen;
-    LONG active_gen;
+    wchar_t data_dir[MAX_PATH];
+    wchar_t cfg_path[MAX_PATH];
+    wchar_t cert_path[MAX_PATH];
+    wchar_t cert_container[80];
+    int console_mode;
+    PCCERT_CONTEXT cert_ctx;
 } Client;
 
 extern Client g_client;
+extern HANDLE g_stop_event;
+extern HANDLE g_wake_event;
 
 /* config.c */
-void parse_args(int argc, char **argv, Options *o);
-int client_init(const Options *o);
+void parse_args(Options *o);
+int client_paths_init(void);
+int client_load_config(void);
+int client_save_config(void);
+int parse_server_url(const char *url, char *host, size_t hostlen, int *port, int *tls);
+void print_cli(const char *fmt, ...);
+void journal_write(const char *fmt, ...);
 
 /* system.c */
 void sleep_seconds(int seconds);
 uint64_t now_ms(void);
 void to_wide(const char *src, wchar_t *dst, int dstlen);
+void wide_to_utf8(const wchar_t *src, char *out, size_t outlen);
 int get_host_name(char *out, size_t len);
 void get_user_name(char *out, size_t len);
 void get_os_name(char *out, size_t outlen);
@@ -132,32 +162,52 @@ int get_idle_seconds(void);
 void get_active_caption(char *out, size_t outlen);
 void make_id(const char *name, const char *user, const char *os_name, char *out, size_t outlen);
 void url_encode(const char *in, char *out, size_t outlen);
-void wide_to_utf8(const wchar_t *src, char *out, size_t outlen);
 int get_os_build(void);
 int get_cpu_percent(void);
 void get_mem_mb(unsigned long *used, unsigned long *total);
+long json_get_int(const char *start, const char *end, const char *key, long fallback);
+int json_get(const char *start, const char *end, const char *key, char *out, size_t outlen);
+size_t json_escape(const char *in, char *out, size_t outcap);
+int base64url_decode(const char *in, unsigned char *out, size_t outcap);
+int base64_decode(const char *in, unsigned char *out, size_t outcap);
+char *base64_encode(const unsigned char *in, size_t len);
+unsigned int random_u32(void);
+
+/* cert.c */
+int cert_enroll(const wchar_t *server, const wchar_t *token, const wchar_t *name);
+int cert_import_file(const wchar_t *path, const char *server_utf8, const char *name_utf8);
+int cert_load(void);
+void cert_unload(void);
+void cert_uninstall(void);
+PCCERT_CONTEXT cert_context(void);
 
 /* net.c */
 void net_start(void);
+void net_stop(void);
 void net_reconnect_now(void);
-int net_post_report(const char *kind, const char *name, const void *data, size_t len);
+int net_post_json(const char *path, const char *json, int with_client_cert, char *out, size_t outcap);
 int net_http_get(const char *path, unsigned char **out, size_t *outlen, size_t maxlen);
+int net_post_report(const char *kind, const char *name, const void *data, size_t len, const char *cmd_id);
 
 /* actions.c */
-void actions_parse_orders(const char *body);
-void actions_reset_session(void);
+void actions_handle_command(const char *start, const char *end);
+void actions_set_policy(const char *consent_mode, const char *min_version);
 void actions_stop_all(void);
+int actions_busy(void);
 int actions_verify_signature(const unsigned char *sig, size_t siglen, const unsigned char *data, size_t datalen);
+void actions_spawn_update(const char *new_exe, const char *new_version);
 
 /* ui.c */
-int ui_init(void);
-int ui_run(void);
-void ui_hide_window(void);
-void ui_report_status(int code);
-void ui_report_ping(int ms);
+int ui_banner_main(const wchar_t *label, const wchar_t *stop_event, const wchar_t *done_event);
+int ui_message_main(const wchar_t *text);
+void ui_start_helper(void);
+void ui_stop_helper(void);
+void ui_banner_start(const char *label);
+void ui_banner_stop(void);
 void ui_show_message(const char *utf8);
-int ui_ask_consent(const char *utf8);
-void ui_action_state(int active, const char *utf8_label);
-int watchdog_run(DWORD parent_pid);
+void ui_tick(void);
+
+/* main.c */
+int apply_update_main(void);
 
 #endif

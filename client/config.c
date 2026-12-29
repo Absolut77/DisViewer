@@ -1,5 +1,10 @@
-/* Options de la ligne de commande, adresse du serveur et identite du client. */
+/* Options de la ligne de commande, chemins locaux et configuration (agent.ini). */
 #include "client.h"
+#include <stdarg.h>
+
+Client g_client;
+HANDLE g_stop_event = NULL;
+HANDLE g_wake_event = NULL;
 
 /* Port en chiffres seulement (1 a 65535). Rend 0 si invalide. */
 static int parse_port(const char *s, size_t len, int *port) {
@@ -18,7 +23,7 @@ static int parse_port(const char *s, size_t len, int *port) {
 
 /* https://ADRESSE[:PORT] ou http://ADRESSE[:PORT] -> host + port + tls.
  * Rend 0 si l'adresse est refusee. */
-static int parse_server_url(const char *url, char *host, size_t hostlen, int *port, int *tls) {
+int parse_server_url(const char *url, char *host, size_t hostlen, int *port, int *tls) {
     const char *p = url;
     const char *end;
     const char *colon;
@@ -48,73 +53,236 @@ static int parse_server_url(const char *url, char *host, size_t hostlen, int *po
     return 1;
 }
 
-void parse_args(int argc, char **argv, Options *o) {
-    int i;
+static void copy_w(wchar_t *dst, size_t dstn, const wchar_t *src) {
+    if (dstn == 0) return;
+    wcsncpy(dst, src ? src : L"", dstn - 1);
+    dst[dstn - 1] = 0;
+}
+
+void parse_args(Options *o) {
+    int argc = 0, i;
+    LPWSTR *argv;
 
     memset(o, 0, sizeof *o);
-    o->server = getenv("DISVIEWER_SERVER");
+    argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return;
     for (i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-server") == 0 && i + 1 < argc) {
-            o->server = argv[++i];
-        } else if (strcmp(argv[i], "-name") == 0 && i + 1 < argc) {
-            o->name = argv[++i];
-        } else if (strcmp(argv[i], "-tray") == 0) {
-            o->tray = 1;
-        } else if (strcmp(argv[i], "-watchdog") == 0 && i + 1 < argc) {
-            o->watchdog_pid = atol(argv[++i]);
-        } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            o->help = 1;
+        const wchar_t *a = argv[i];
+        if (wcscmp(a, L"-service") == 0) {
+            o->mode = MODE_SERVICE;
+        } else if (wcscmp(a, L"-console") == 0) {
+            o->mode = MODE_CONSOLE;
+        } else if (wcscmp(a, L"-enroll") == 0) {
+            o->mode = MODE_ENROLL;
+        } else if (wcscmp(a, L"-import") == 0 && i + 1 < argc) {
+            o->mode = MODE_IMPORT;
+            copy_w(o->arg1, 2048, argv[++i]);
+        } else if (wcscmp(a, L"-install") == 0) {
+            o->mode = MODE_INSTALL;
+        } else if (wcscmp(a, L"-uninstall") == 0) {
+            o->mode = MODE_UNINSTALL;
+        } else if (wcscmp(a, L"-version") == 0) {
+            o->mode = MODE_VERSION;
+        } else if (wcscmp(a, L"-h") == 0 || wcscmp(a, L"--help") == 0) {
+            o->mode = MODE_HELP;
+        } else if (wcscmp(a, L"-banner") == 0 && i + 3 < argc) {
+            o->mode = MODE_BANNER;
+            copy_w(o->arg1, 2048, argv[++i]);
+            copy_w(o->arg2, 512, argv[++i]);
+            copy_w(o->arg3, 512, argv[++i]);
+        } else if (wcscmp(a, L"-message") == 0 && i + 1 < argc) {
+            o->mode = MODE_MESSAGE;
+            copy_w(o->arg1, 2048, argv[++i]);
+        } else if (wcscmp(a, L"-apply-update") == 0 && i + 3 < argc) {
+            o->mode = MODE_APPLY_UPDATE;
+            copy_w(o->arg1, 2048, argv[++i]);
+            copy_w(o->arg2, 512, argv[++i]);
+            copy_w(o->arg3, 512, argv[++i]);
+        } else if (wcscmp(a, L"-server") == 0 && i + 1 < argc) {
+            copy_w(o->server, 512, argv[++i]);
+        } else if (wcscmp(a, L"-token") == 0 && i + 1 < argc) {
+            copy_w(o->token, 256, argv[++i]);
+        } else if (wcscmp(a, L"-name") == 0 && i + 1 < argc) {
+            copy_w(o->name, 128, argv[++i]);
         } else {
             o->bad = 1;
         }
     }
-    if (!o->server || !*o->server) o->server = DEFAULT_SERVER;
-}
-
-/* Les guillemets casseraient les arguments de relance et la valeur du registre. */
-static void sanitize_quotes(wchar_t *s) {
-    for (; *s; s++) {
-        if (*s == L'"') *s = L'\'';
+    LocalFree(argv);
+    if (!o->server[0]) {
+        wchar_t env[512];
+        DWORD n = GetEnvironmentVariableW(L"DISVIEWER_SERVER", env, 512);
+        if (n > 0 && n < 512) copy_w(o->server, 512, env);
+        else to_wide(DEFAULT_SERVER, o->server, 512);
+    }
+    if (!o->token[0]) {
+        wchar_t env[256];
+        DWORD n = GetEnvironmentVariableW(L"DISVIEWER_TOKEN", env, 256);
+        if (n > 0 && n < 256) copy_w(o->token, 256, env);
+    }
+    if (!o->name[0]) {
+        wchar_t env[128];
+        DWORD n = GetEnvironmentVariableW(L"DISVIEWER_NAME", env, 128);
+        if (n > 0 && n < 128) copy_w(o->name, 128, env);
     }
 }
 
-/* Prepare l'adresse, le nom, le systeme, l'identifiant et le chemin du flux.
- * Rend 0 si l'adresse du serveur est refusee. */
-int client_init(const Options *o) {
-    char name[128];
-    char os_name[40];
-    char enc_name[512];
-    char enc_os[128];
-    char enc_ver[32];
+int client_paths_init(void) {
+    wchar_t base[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH);
 
-    if (!parse_server_url(o->server, g_client.host, sizeof g_client.host, &g_client.port, &g_client.tls))
+    if (n == 0 || n >= MAX_PATH) copy_w(base, MAX_PATH, L"C:\\ProgramData");
+    GetModuleFileNameW(NULL, g_client.exe_path, MAX_PATH);
+    swprintf(g_client.data_dir, MAX_PATH, L"%ls\\DisViewer", base);
+    CreateDirectoryW(g_client.data_dir, NULL);
+    swprintf(g_client.cfg_path, MAX_PATH, L"%ls\\agent.ini", g_client.data_dir);
+    swprintf(g_client.cert_path, MAX_PATH, L"%ls\\agent.crt", g_client.data_dir);
+    return 1;
+}
+
+/* ----------------------- Journal local (poste) ----------------------- */
+
+void journal_write(const char *fmt, ...) {
+    wchar_t file[MAX_PATH];
+    SYSTEMTIME st;
+    HANDLE h;
+    char line[1400];
+    int len;
+    va_list ap;
+    DWORD wrote = 0;
+
+    if (!g_client.data_dir[0]) return;
+    swprintf(file, MAX_PATH, L"%ls\\journal.log", g_client.data_dir);
+    h = CreateFileW(file, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    GetLocalTime(&st);
+    len = snprintf(line, sizeof line, "%04d-%02d-%02d %02d:%02d:%02d | pid %lu | ", st.wYear, st.wMonth, st.wDay,
+                   st.wHour, st.wMinute, st.wSecond, (unsigned long)GetCurrentProcessId());
+    if (len < 0) len = 0;
+    if ((size_t)len < sizeof line) {
+        va_start(ap, fmt);
+        vsnprintf(line + len, sizeof line - (size_t)len, fmt, ap);
+        va_end(ap);
+    }
+    line[sizeof line - 2] = 0;
+    strncat(line, "\r\n", sizeof line - strlen(line) - 1);
+    WriteFile(h, line, (DWORD)strlen(line), &wrote, NULL);
+    CloseHandle(h);
+}
+
+void print_cli(const char *fmt, ...) {
+    static int attached = 0;
+    char buf[1200];
+    va_list ap;
+
+    if (!attached) {
+        attached = 1;
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    buf[sizeof buf - 1] = 0;
+    {
+        HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD wrote = 0;
+        if (out && out != INVALID_HANDLE_VALUE) {
+            char line[1300];
+            int n = snprintf(line, sizeof line, "%s\r\n", buf);
+            if (n > 0) WriteFile(out, line, (DWORD)n, &wrote, NULL);
+        }
+    }
+    journal_write("%s", buf);
+}
+
+/* ----------------------- Configuration agent.ini ----------------------- */
+
+static void trim_crlf(char *s) {
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == '\r' || s[n - 1] == '\n' || s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = 0;
+}
+
+int client_load_config(void) {
+    HANDLE h;
+    char buf[16384];
+    DWORD got = 0;
+    char *line, *next;
+    char name[128];
+
+    memset(g_client.server, 0, sizeof g_client.server);
+    memset(g_client.id, 0, sizeof g_client.id);
+    memset(g_client.name, 0, sizeof g_client.name);
+    memset(g_client.mutex, 0, sizeof g_client.mutex);
+    memset(g_client.cert_container, 0, sizeof g_client.cert_container);
+    snprintf(g_client.consent_mode, sizeof g_client.consent_mode, "visible");
+    snprintf(g_client.min_version, sizeof g_client.min_version, "%s", MIN_VERSION);
+
+    h = CreateFileW(g_client.cfg_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(h, buf, sizeof buf - 1, &got, NULL)) {
+        CloseHandle(h);
         return 0;
-    /* Client compile par le Builder (empreinte TLS integree) : HTTPS obligatoire. */
+    }
+    CloseHandle(h);
+    buf[got] = 0;
+
+    line = buf;
+    while (line && *line) {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        trim_crlf(line);
+        if (strncmp(line, "server=", 7) == 0) {
+            snprintf(g_client.server, sizeof g_client.server, "%s", line + 7);
+        } else if (strncmp(line, "id=", 3) == 0) {
+            snprintf(g_client.id, sizeof g_client.id, "%s", line + 3);
+        } else if (strncmp(line, "name=", 5) == 0) {
+            snprintf(g_client.name, sizeof g_client.name, "%s", line + 5);
+        } else if (strncmp(line, "mutex=", 6) == 0) {
+            snprintf(g_client.mutex, sizeof g_client.mutex, "%s", line + 6);
+        } else if (strncmp(line, "container=", 10) == 0) {
+            to_wide(line + 10, g_client.cert_container, 80);
+        }
+        line = next;
+    }
+
+    if (!g_client.id[0] || !g_client.server[0]) return 0;
+    if (!g_client.mutex[0]) snprintf(g_client.mutex, sizeof g_client.mutex, "%s", DEFAULT_MUTEX);
+    if (!g_client.cert_container[0]) {
+        char cname[80];
+        snprintf(cname, sizeof cname, "DisViewerAgent-%s", g_client.id);
+        to_wide(cname, g_client.cert_container, 80);
+    }
+    if (!g_client.name[0]) {
+        if (!get_host_name(name, sizeof name)) snprintf(name, sizeof name, "poste");
+        snprintf(g_client.name, sizeof g_client.name, "%s", name);
+    }
+    if (!parse_server_url(g_client.server, g_client.host, sizeof g_client.host, &g_client.port, &g_client.tls)) return 0;
     if (TLS_PIN[0] && !g_client.tls) return 0;
     to_wide(g_client.host, g_client.whost, 256);
-    to_wide(o->server, g_client.w_server, 512);
-    snprintf(g_client.server, sizeof g_client.server, "%s", o->server);
-
-    if (o->name && *o->name) {
-        snprintf(name, sizeof name, "%s", o->name);
-    } else if (!get_host_name(name, sizeof name)) {
-        snprintf(name, sizeof name, "client");
-    }
-
+    to_wide(g_client.server, g_client.w_server, 512);
+    to_wide(g_client.name, g_client.w_name, 256);
     get_user_name(g_client.user, sizeof g_client.user);
-    get_os_name(os_name, sizeof os_name);
-    make_id(name, g_client.user, os_name, g_client.id, sizeof g_client.id);
-    url_encode(name, enc_name, sizeof enc_name);
-    url_encode(os_name, enc_os, sizeof enc_os);
-    url_encode(APP_VERSION, enc_ver, sizeof enc_ver);
-    snprintf(g_client.stream_path, sizeof g_client.stream_path,
-             "/api/client/stream?id=%s&name=%s&os=%s&arch=%s&ver=%s",
-             g_client.id, enc_name, enc_os, ARCH_NAME, enc_ver);
+    return 1;
+}
 
-    g_client.w_name[0] = 0;
-    if (o->name && *o->name) {
-        to_wide(o->name, g_client.w_name, 256);
-        sanitize_quotes(g_client.w_name);
+int client_save_config(void) {
+    char buf[8192];
+    int len;
+    HANDLE h;
+    DWORD wrote = 0;
+    char container[160];
+
+    wide_to_utf8(g_client.cert_container, container, sizeof container);
+    len = snprintf(buf, sizeof buf, "server=%s\nid=%s\nname=%s\nmutex=%s\ncontainer=%s\n", g_client.server,
+                   g_client.id, g_client.name, g_client.mutex, container);
+    if (len <= 0 || (size_t)len >= sizeof buf) return 0;
+    h = CreateFileW(g_client.cfg_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!WriteFile(h, buf, (DWORD)len, &wrote, NULL) || wrote != (DWORD)len) {
+        CloseHandle(h);
+        return 0;
     }
+    CloseHandle(h);
     return 1;
 }

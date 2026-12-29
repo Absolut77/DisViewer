@@ -1,6 +1,7 @@
 /* Infos Windows (ordinateur, utilisateur, systeme, activite, fenetre active)
  * et petits utilitaires : conversion large, encodage URL, identifiant, heure. */
 #include "client.h"
+#include <bcrypt.h>
 
 void sleep_seconds(int seconds) {
     Sleep((DWORD)seconds * 1000);
@@ -219,4 +220,191 @@ void url_encode(const char *in, char *out, size_t outlen) {
         }
     }
     out[o] = 0;
+}
+
+/* -------------------------- Outils JSON -------------------------- */
+
+/* Extrait un entier de l'objet JSON [start, end]. */
+long json_get_int(const char *start, const char *end, const char *key, long fallback) {
+    char pattern[64];
+    size_t plen;
+    const char *p;
+    long v = 0;
+    int any = 0;
+
+    if (!start || !end || end <= start) return fallback;
+    snprintf(pattern, sizeof pattern, "\"%s\":", key);
+    plen = strlen(pattern);
+    p = strstr(start, pattern);
+    if (!p || p + plen > end) return fallback;
+    p += plen;
+    while (p < end && *p == ' ') p++;
+    while (p < end && *p >= '0' && *p <= '9') {
+        if (v < 100000000L) v = v * 10 + (*p - '0');
+        any = 1;
+        p++;
+    }
+    return any ? v : fallback;
+}
+
+/* Extrait une chaine de l'objet JSON [start, end]. */
+int json_get(const char *start, const char *end, const char *key, char *out, size_t outlen) {
+    char pattern[64];
+    size_t plen;
+    const char *p;
+    size_t o = 0;
+
+    if (outlen == 0) return 0;
+    out[0] = 0;
+    if (!start || !end || end <= start) return 0;
+    snprintf(pattern, sizeof pattern, "\"%s\":", key);
+    plen = strlen(pattern);
+    p = strstr(start, pattern);
+    if (!p || p + plen > end) return 0;
+    p += plen;
+    while (p < end && *p == ' ') p++;
+    if (p >= end || *p != '"') return 0;
+    p++;
+    while (p < end && *p && *p != '"') {
+        if (*p == '\\' && p + 1 < end && p[1]) {
+            p++;
+            switch (*p) {
+                case 'n': if (o + 1 < outlen) out[o++] = '\n'; break;
+                case 't': if (o + 1 < outlen) out[o++] = '\t'; break;
+                case 'r': if (o + 1 < outlen) out[o++] = '\r'; break;
+                case 'b': if (o + 1 < outlen) out[o++] = '\b'; break;
+                case 'f': if (o + 1 < outlen) out[o++] = '\f'; break;
+                case 'u':
+                    if (p + 4 < end) {
+                        unsigned cp = 0;
+                        int k, ok = 1;
+                        for (k = 1; k <= 4; k++) {
+                            char c = p[k];
+                            cp <<= 4;
+                            if (c >= '0' && c <= '9') cp |= (unsigned)(c - '0');
+                            else if (c >= 'a' && c <= 'f') cp |= (unsigned)(c - 'a' + 10);
+                            else if (c >= 'A' && c <= 'F') cp |= (unsigned)(c - 'A' + 10);
+                            else { ok = 0; break; }
+                        }
+                        if (ok) {
+                            if (o + 1 < outlen) out[o++] = cp < 0x80 ? (char)cp : '?';
+                            p += 4;
+                        }
+                    }
+                    break;
+                default: if (o + 1 < outlen) out[o++] = *p; break;
+            }
+            p++;
+        } else {
+            if (o + 1 < outlen) out[o++] = *p;
+            p++;
+        }
+    }
+    out[o] = 0;
+    return 1;
+}
+
+/* Echappe une chaine pour un corps JSON (guillemets, controles). */
+size_t json_escape(const char *in, char *out, size_t outcap) {
+    static const char hex[] = "0123456789abcdef";
+    size_t o = 0;
+    const unsigned char *p = (const unsigned char *)(in ? in : "");
+    if (!outcap) return 0;
+    for (; *p; p++) {
+        unsigned char c = *p;
+        if (c == '"' || c == '\\') {
+            if (o + 2 >= outcap) break;
+            out[o++] = '\\';
+            out[o++] = (char)c;
+        } else if (c == '\n') {
+            if (o + 2 >= outcap) break;
+            out[o++] = '\\';
+            out[o++] = 'n';
+        } else if (c == '\r') {
+            if (o + 2 >= outcap) break;
+            out[o++] = '\\';
+            out[o++] = 'r';
+        } else if (c == '\t') {
+            if (o + 2 >= outcap) break;
+            out[o++] = '\\';
+            out[o++] = 't';
+        } else if (c < 0x20) {
+            if (o + 6 >= outcap) break;
+            out[o++] = '\\';
+            out[o++] = 'u';
+            out[o++] = '0';
+            out[o++] = '0';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        } else {
+            if (o + 1 >= outcap) break;
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = 0;
+    return o;
+}
+
+/* -------------------------- Base64 -------------------------- */
+
+int base64url_decode(const char *in, unsigned char *out, size_t outcap) {
+    unsigned long val = 0;
+    int bits = 0;
+    size_t o = 0;
+
+    for (; *in; in++) {
+        unsigned char c = (unsigned char)*in;
+        int d;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '-' || c == '+') d = 62;
+        else if (c == '_' || c == '/') d = 63;
+        else if (c == '=') break;
+        else continue;
+        val = (val << 6) | (unsigned long)d;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (o >= outcap) return -1;
+            out[o++] = (unsigned char)((val >> bits) & 0xFF);
+        }
+    }
+    return (int)o;
+}
+
+int base64_decode(const char *in, unsigned char *out, size_t outcap) {
+    return base64url_decode(in, out, outcap);
+}
+
+char *base64_encode(const unsigned char *in, size_t len) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t o = 0, i;
+    char *out = (char *)malloc(((len + 2) / 3) * 4 + 1);
+    if (!out) return NULL;
+    for (i = 0; i + 2 < len; i += 3) {
+        unsigned long v = ((unsigned long)in[i] << 16) | ((unsigned long)in[i + 1] << 8) | in[i + 2];
+        out[o++] = tbl[(v >> 18) & 63];
+        out[o++] = tbl[(v >> 12) & 63];
+        out[o++] = tbl[(v >> 6) & 63];
+        out[o++] = tbl[v & 63];
+    }
+    if (i < len) {
+        unsigned long v = (unsigned long)in[i] << 16;
+        if (i + 1 < len) v |= (unsigned long)in[i + 1] << 8;
+        out[o++] = tbl[(v >> 18) & 63];
+        out[o++] = tbl[(v >> 12) & 63];
+        out[o++] = (i + 1 < len) ? tbl[(v >> 6) & 63] : '=';
+        out[o++] = '=';
+    }
+    out[o] = 0;
+    return out;
+}
+
+unsigned int random_u32(void) {
+    unsigned int v = 0;
+    if (BCryptGenRandom(NULL, (PUCHAR)&v, sizeof v, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        v = (unsigned int)(GetTickCount64() ^ (GetCurrentProcessId() << 16));
+    }
+    return v;
 }

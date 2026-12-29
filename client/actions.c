@@ -3,14 +3,15 @@
  *
  * Lecture seule : processus, services, demarrage, infos systeme, reseau,
  * listes de fichiers. Reconnexion.
- * Actions sensibles (accord de la personne au poste, journalisees) :
+ * Actions sensibles (politique de consentement du serveur, journalisees) :
  * lecture / ecriture de fichiers, commandes a distance, partage d'ecran,
  * mise a jour signee.
  *
- * L'accord est demande par une boite de dialogue Windows au premier plan,
- * une fois par session (une nouvelle session = nouvelle demande).
- * Un bouton « Arreter l'action » dans la fenetre du client arrete le
- * partage d'ecran et la commande en cours, et annule les accords.
+ * Politique "visible" (defaut) : un bandeau s'affiche dans la session de
+ * l'utilisateur avec un bouton « Arreter l'action » qui arrete le partage
+ * d'ecran et la commande en cours.
+ * Politique "silent" (explicite cote serveur) : aucun bandeau, aucune
+ * possibilite d'arret local ; chaque action reste journalisee.
  */
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -25,12 +26,6 @@
 #define FILE_MAX (3 * 1024 * 1024)
 #define SHELL_TIMEOUT_MS 15000
 #define SHELL_MAX 64 * 1024
-
-/* Accords par session (remis a zero a chaque nouvelle session). */
-static LONG g_consent_files = 0;
-static LONG g_consent_shell = 0;
-static LONG g_consent_screen = 0;
-static LONG g_consent_manage = 0;
 
 static LONG g_screen_on = 0;
 static LONG g_shell_on = 0;
@@ -86,41 +81,13 @@ static void buf_addf(Buf *b, const char *fmt, ...) {
 /* --------------------- Journal et avis serveur -------------------- */
 
 static void journal(const char *fmt, ...) {
-    wchar_t env[MAX_PATH];
-    wchar_t dir[MAX_PATH], file[MAX_PATH];
-    DWORD n;
-    SYSTEMTIME st;
-    HANDLE h;
-    char line[1200];
-    int len;
+    char text[1300];
     va_list ap;
-
-    n = GetEnvironmentVariableW(L"LOCALAPPDATA", env, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return;
-    swprintf(dir, MAX_PATH, L"%ls\\DisViewer", env);
-    CreateDirectoryW(dir, NULL);
-    swprintf(file, MAX_PATH, L"%ls\\journal.log", dir);
-    h = CreateFileW(file, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return;
-
-    GetLocalTime(&st);
-    len = snprintf(line, sizeof line, "%04d-%02d-%02d %02d:%02d:%02d | %u-%u-%u | ", st.wYear, st.wMonth,
-                   st.wDay, st.wHour, st.wMinute, st.wSecond, (unsigned)GetCurrentProcessId(),
-                   (unsigned)GetCurrentThreadId(), (unsigned)(GetTickCount() % 1000));
-    if (len < 0) len = 0;
-    if ((size_t)len < sizeof line) {
-        va_start(ap, fmt);
-        vsnprintf(line + len, sizeof line - (size_t)len, fmt, ap);
-        va_end(ap);
-    }
-    line[sizeof line - 2] = 0;
-    strcat(line, "\r\n");
-    {
-        DWORD wrote = 0;
-        WriteFile(h, line, (DWORD)strlen(line), &wrote, NULL);
-    }
-    CloseHandle(h);
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    text[sizeof text - 1] = 0;
+    journal_write("%s", text);
 }
 
 /* Enregistre dans le journal local et previent le serveur (journal serveur). */
@@ -131,20 +98,14 @@ static void notify(const char *fmt, ...) {
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
     text[sizeof text - 1] = 0;
-    journal("%s", text);
-    net_post_report("notice", NULL, text, strlen(text));
+    journal_write("%s", text);
+    net_post_report("notice", NULL, text, strlen(text), g_client.active_cmd[0] ? g_client.active_cmd : "0");
 }
 
 /* --------------------- Etat visible (bouton Stop) ------------------ */
 
 static void refresh_active(void) {
-    if (InterlockedCompareExchange(&g_screen_on, 0, 0)) {
-        ui_action_state(1, "Partage d'écran en cours");
-    } else if (InterlockedCompareExchange(&g_shell_on, 0, 0)) {
-        ui_action_state(1, "Commande à distance en cours");
-    } else {
-        ui_action_state(0, NULL);
-    }
+    /* Le bandeau est ferme automatiquement par ui_tick quand l'action finit. */
 }
 
 static void stop_screen_video(void) {
@@ -159,115 +120,27 @@ static void stop_shell_process(void) {
     if (proc) TerminateProcess(proc, 1);
 }
 
-/* Bouton « Arreter l'action » : tout arreter et annuler les accords. */
+/* Bouton « Arreter l'action » et arret du service : tout arreter. */
 void actions_stop_all(void) {
     LONG was_screen = InterlockedExchange(&g_screen_on, 0);
     LONG was_shell = InterlockedCompareExchange(&g_shell_on, 0, 0);
     stop_shell_process();
-    InterlockedExchange(&g_consent_files, 0);
-    InterlockedExchange(&g_consent_shell, 0);
-    InterlockedExchange(&g_consent_screen, 0);
-    InterlockedExchange(&g_consent_manage, 0);
     if (was_screen || was_shell) notify("Action arrêtée par la personne au poste.");
     refresh_active();
 }
 
-/* Nouvelle session (reconnexion ou reveil) : accords remis a zero. */
-void actions_reset_session(void) {
-    LONG was_screen = InterlockedExchange(&g_screen_on, 0);
-    stop_shell_process();
-    InterlockedExchange(&g_consent_files, 0);
-    InterlockedExchange(&g_consent_shell, 0);
-    InterlockedExchange(&g_consent_screen, 0);
-    InterlockedExchange(&g_consent_manage, 0);
-    if (was_screen) notify("Partage d'écran arrêté : nouvelle session.");
-    refresh_active();
+int actions_busy(void) {
+    return InterlockedCompareExchange(&g_screen_on, 0, 0) || InterlockedCompareExchange(&g_shell_on, 0, 0);
 }
 
-/* -------------------------- Outils JSON -------------------------- */
-
-/* Extrait un entier de l'objet JSON [start, end]. */
-static long json_get_int(const char *start, const char *end, const char *key, long fallback) {
-    char pattern[64];
-    size_t plen;
-    const char *p;
-    long v = 0;
-    int any = 0;
-
-    if (!start || !end || end <= start) return fallback;
-    snprintf(pattern, sizeof pattern, "\"%s\":", key);
-    plen = strlen(pattern);
-    p = strstr(start, pattern);
-    if (!p || p + plen > end) return fallback;
-    p += plen;
-    while (p < end && *p == ' ') p++;
-    while (p < end && *p >= '0' && *p <= '9') {
-        if (v < 100000000L) v = v * 10 + (*p - '0');
-        any = 1;
-        p++;
+/* Politique recue au check-in : consentement et version minimale imposee. */
+void actions_set_policy(const char *consent_mode, const char *min_version) {
+    if (consent_mode && (strcmp(consent_mode, "visible") == 0 || strcmp(consent_mode, "silent") == 0)) {
+        snprintf(g_client.consent_mode, sizeof g_client.consent_mode, "%s", consent_mode);
     }
-    return any ? v : fallback;
-}
-
-/* Extrait une chaine de l'objet JSON [start, end]. */
-static int json_get(const char *start, const char *end, const char *key, char *out, size_t outlen) {
-    char pattern[64];
-    size_t plen;
-    const char *p;
-    size_t o = 0;
-
-    if (outlen == 0) return 0;
-    out[0] = 0;
-    if (!start || !end || end <= start) return 0;
-    snprintf(pattern, sizeof pattern, "\"%s\":", key);
-    plen = strlen(pattern);
-    p = start;
-    for (;;) {
-        const char *hit = strstr(p, pattern);
-        if (!hit || hit + plen > end) return 0;
-        p = hit + plen;
-        break;
+    if (min_version && *min_version) {
+        snprintf(g_client.min_version, sizeof g_client.min_version, "%s", min_version);
     }
-    while (p < end && *p == ' ') p++;
-    if (p >= end || *p != '"') return 0;
-    p++;
-    while (p < end && *p && *p != '"') {
-        if (*p == '\\' && p + 1 < end && p[1]) {
-            p++;
-            switch (*p) {
-                case 'n': if (o + 1 < outlen) out[o++] = '\n'; break;
-                case 't': if (o + 1 < outlen) out[o++] = '\t'; break;
-                case 'r': if (o + 1 < outlen) out[o++] = '\r'; break;
-                case 'b': if (o + 1 < outlen) out[o++] = '\b'; break;
-                case 'f': if (o + 1 < outlen) out[o++] = '\f'; break;
-                case 'u':
-                    if (p + 4 < end) {
-                        unsigned cp = 0;
-                        int k, ok = 1;
-                        for (k = 1; k <= 4; k++) {
-                            char c = p[k];
-                            cp <<= 4;
-                            if (c >= '0' && c <= '9') cp |= (unsigned)(c - '0');
-                            else if (c >= 'a' && c <= 'f') cp |= (unsigned)(c - 'a' + 10);
-                            else if (c >= 'A' && c <= 'F') cp |= (unsigned)(c - 'A' + 10);
-                            else { ok = 0; break; }
-                        }
-                        if (ok) {
-                            if (o + 1 < outlen) out[o++] = cp < 0x80 ? (char)cp : '?';
-                            p += 4;
-                        }
-                    }
-                    break;
-                default: if (o + 1 < outlen) out[o++] = *p; break;
-            }
-            p++;
-        } else {
-            if (o + 1 < outlen) out[o++] = *p;
-            p++;
-        }
-    }
-    out[o] = 0;
-    return 1;
 }
 
 /* --------------------- Utilitaires systeme ----------------------- */
@@ -300,32 +173,6 @@ static int reg_get_sz(HKEY root, const wchar_t *subkey, const wchar_t *value, RE
     wide_to_utf8(data, out, outlen);
     trim_inplace(out);
     return out[0] != 0;
-}
-
-static int base64url_decode(const char *in, unsigned char *out, size_t outcap) {
-    unsigned long val = 0;
-    int bits = 0;
-    size_t o = 0;
-
-    for (; *in; in++) {
-        unsigned char c = (unsigned char)*in;
-        int d;
-        if (c >= 'A' && c <= 'Z') d = c - 'A';
-        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
-        else if (c >= '0' && c <= '9') d = c - '0' + 52;
-        else if (c == '-' || c == '+') d = 62;
-        else if (c == '_' || c == '/') d = 63;
-        else if (c == '=') break;
-        else continue;
-        val = (val << 6) | (unsigned long)d;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            if (o >= outcap) return -1;
-            out[o++] = (unsigned char)((val >> bits) & 0xFF);
-        }
-    }
-    return (int)o;
 }
 
 static int start_thread(LPTHREAD_START_ROUTINE fn, LPVOID arg) {
@@ -738,23 +585,12 @@ static const wchar_t *path_basename(const wchar_t *wpath, wchar_t *out, size_t o
     return out;
 }
 
-/* Accord par session, atomique : 0 = jamais demande, 1 = demande en cours,
- * 2 = accepte. Un seul dialogue a la fois par type d'action. */
-static int consent_for(LONG *flag, const char *label, const char *question) {
-    LONG state;
-    for (;;) {
-        state = InterlockedCompareExchange(flag, 1, 0);
-        if (state == 0) break;       /* 0 -> 1 : ce thread pose la question */
-        if (state == 2) return 1;    /* deja accepte pour la session */
-        Sleep(25);                   /* demande en cours : on attend la reponse */
-    }
-    if (!ui_ask_consent(question)) {
-        InterlockedExchange(flag, 0);
-        notify("Demande refusée par la personne au poste : %s.", label);
-        return 0;
-    }
-    InterlockedExchange(flag, 2);
-    notify("Demande acceptée par la personne au poste : %s.", label);
+/* Politique de consentement (serveur) : "visible" = bandeau + bouton
+ * « Arreter l'action » ; "silent" = aucun bandeau (politique explicite,
+ * journalisee). L'action continue : le bandeau informe et permet l'arret. */
+static int consent_begin(const char *label) {
+    ui_banner_start(label);
+    journal("Action sensible (politique %s) : %s", g_client.consent_mode, label);
     return 1;
 }
 
@@ -767,13 +603,7 @@ static void handle_fileget(const char *path) {
     DWORD got = 0;
 
     if (!path || !*path) return;
-    if (!consent_for(&g_consent_files, "Lecture de fichiers",
-                     "DisViewer demande l'autorisation de lire des fichiers sur cet ordinateur.\n\n"
-                     "Accepter pour cette session ?\n\n"
-                     "Chaque lecture est enregistrée dans le journal. Vous pouvez tout arrêter avec le "
-                     "bouton « Arrêter l'action » ou « Quitter et fermer ».")) {
-        return;
-    }
+    if (!consent_begin("Lecture de fichiers")) return;
     to_wide(path, wpath, 1024);
     h = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -797,12 +627,13 @@ static void handle_fileget(const char *path) {
     path_basename(wpath, wbase, 300);
     wide_to_utf8(wbase, base, sizeof base);
     journal("Fichier lu : %s", path);
-    if (!net_post_report("file", base, data, got)) notify("Envoi du fichier impossible : %s", path);
+    if (!net_post_report("file", base, data, got, g_client.active_cmd))
+        notify("Envoi du fichier impossible : %s", path);
     free(data);
 }
 
 static void handle_fileput(const char *path, const char *token) {
-    char question[900];
+    char label[600];
     char url[200];
     wchar_t wpath[1024];
     unsigned char *data = NULL;
@@ -811,15 +642,9 @@ static void handle_fileput(const char *path, const char *token) {
     DWORD wrote = 0;
 
     if (!path || !*path || !token || !*token) return;
-    snprintf(question, sizeof question,
-             "DisViewer demande l'autorisation d'écrire un fichier sur cet ordinateur :\n\n%s\n\n"
-             "Accepter ?",
-             path);
-    if (!ui_ask_consent(question)) {
-        notify("Écriture de fichier refusée par la personne au poste : %s", path);
-        return;
-    }
-    journal("Écriture de fichier acceptée : %s", path);
+    snprintf(label, sizeof label, "Écriture de fichier : %s", path);
+    if (!consent_begin(label)) return;
+    journal("Écriture de fichier : %s", path);
     snprintf(url, sizeof url, "/api/client/download?token=%s", token);
     if (!net_http_get(url, &data, &len, FILE_MAX)) {
         notify("Téléchargement du fichier impossible : %s", path);
@@ -845,15 +670,10 @@ static void handle_fileput(const char *path, const char *token) {
 
 /* --------------------- Gestion du poste -------------------------- */
 
-/* Accord commun pour les actions de gestion (processus, service, fichier,
- * demarrage). Visible, journalise, redemande a chaque session. */
+/* Bandeau commun pour les actions de gestion (processus, service, fichier,
+ * demarrage). */
 static int consent_manage(void) {
-    return consent_for(&g_consent_manage, "Gestion du poste",
-                       "DisViewer demande l'autorisation de gérer cet ordinateur : arrêter un processus, "
-                       "démarrer ou arrêter un service, supprimer un fichier ou une entrée de démarrage.\n\n"
-                       "Accepter pour cette session ?\n\n"
-                       "Chaque action est enregistrée dans le journal. Vous pouvez tout arrêter avec le "
-                       "bouton « Arrêter l'action » ou « Quitter et fermer ».");
+    return consent_begin("Gestion du poste");
 }
 
 static void handle_kill(unsigned long pid) {
@@ -1038,10 +858,12 @@ static void handle_startupdel(const char *scope, const char *name, const char *p
 
 typedef struct {
     char cmd[512];
+    char cmdId[40];
 } ShellJob;
 
 static DWORD WINAPI shell_thread(LPVOID arg) {
     ShellJob *job = (ShellJob *)arg;
+    char cmd_id[40];
     wchar_t wcmd[1024], cmdline[1300];
     SECURITY_ATTRIBUTES sa;
     HANDLE rd = NULL, wr = NULL;
@@ -1057,9 +879,11 @@ static DWORD WINAPI shell_thread(LPVOID arg) {
     memset(&si, 0, sizeof si);
     memset(&sa, 0, sizeof sa);
 
+    snprintf(cmd_id, sizeof cmd_id, "%s", job->cmdId);
     to_wide(job->cmd, wcmd, 1024);
     swprintf(cmdline, 1300, L"cmd.exe /c %ls", wcmd);
     free(job);
+    snprintf(g_client.active_cmd, sizeof g_client.active_cmd, "%s", cmd_id);
 
     out = (char *)malloc(cap + 1);
     if (!out) {
@@ -1151,7 +975,7 @@ static DWORD WINAPI shell_thread(LPVOID arg) {
             } else {
                 snprintf(utf8 + tail, need - tail, "\n[code de sortie : %lu]", (unsigned long)code);
             }
-            net_post_report("shell", NULL, utf8, strlen(utf8));
+            net_post_report("shell", NULL, utf8, strlen(utf8), cmd_id);
         }
         free(wbuf);
         free(utf8);
@@ -1178,16 +1002,11 @@ static void handle_shell(const char *cmd) {
         notify("Commande refusée : une commande est déjà en cours.");
         return;
     }
-    if (!consent_for(&g_consent_shell, "Commandes à distance",
-                     "DisViewer demande l'autorisation d'exécuter des commandes à distance sur cet "
-                     "ordinateur.\n\nAccepter pour cette session ?\n\n"
-                     "Chaque commande est enregistrée dans le journal. Vous pouvez l'arrêter avec le "
-                     "bouton « Arrêter l'action » ou « Quitter et fermer ».")) {
-        return;
-    }
+    if (!consent_begin("Commandes à distance")) return;
     job = (ShellJob *)calloc(1, sizeof *job);
     if (!job) return;
     snprintf(job->cmd, sizeof job->cmd, "%s", cmd);
+    snprintf(job->cmdId, sizeof job->cmdId, "%s", g_client.active_cmd);
     InterlockedExchange(&g_shell_stop, 0);
     InterlockedExchange(&g_shell_on, 1);
     refresh_active();
@@ -1202,7 +1021,13 @@ static void handle_shell(const char *cmd) {
 
 /* ---------------------- Partage d'ecran -------------------------- */
 
+typedef struct {
+    char cmdId[40];
+} ScreenJob;
+
 static DWORD WINAPI screen_thread(LPVOID arg) {
+    ScreenJob *job = (ScreenJob *)arg;
+    char cmd_id[40];
     HDC screen;
     int sw, sh, tw, th, stride;
     HDC mem = NULL;
@@ -1212,7 +1037,10 @@ static DWORD WINAPI screen_thread(LPVOID arg) {
     HGDIOBJ old = NULL;
     size_t pixel_bytes, total;
     unsigned char *frame = NULL;
-    (void)arg;
+
+    snprintf(cmd_id, sizeof cmd_id, "%s", job ? job->cmdId : "0");
+    free(job);
+    snprintf(g_client.active_cmd, sizeof g_client.active_cmd, "%s", cmd_id);
 
     screen = GetDC(NULL);
     if (!screen) {
@@ -1266,7 +1094,7 @@ static DWORD WINAPI screen_thread(LPVOID arg) {
             ih->biBitCount = 24;
             ih->biSizeImage = (DWORD)pixel_bytes;
             memcpy(frame + 54, bits, pixel_bytes);
-            net_post_report("screen", NULL, frame, total);
+            net_post_report("screen", NULL, frame, total, cmd_id);
             for (i = 0; i < 10; i++) {
                 if (!InterlockedCompareExchange(&g_screen_on, 0, 0)) break;
                 Sleep(100);
@@ -1283,6 +1111,7 @@ static DWORD WINAPI screen_thread(LPVOID arg) {
 }
 
 static void handle_screen(const char *state) {
+    ScreenJob *job;
     if (state && strcmp(state, "stop") == 0) {
         if (InterlockedExchange(&g_screen_on, 0)) {
             journal("Partage d'écran arrêté par l'administrateur.");
@@ -1292,16 +1121,14 @@ static void handle_screen(const char *state) {
     }
     if (InterlockedCompareExchange(&g_screen_on, 0, 0)) return;
     stop_screen_video();
-    if (!consent_for(&g_consent_screen, "Partage d'écran",
-                     "DisViewer demande l'autorisation de partager l'écran de cet ordinateur avec "
-                     "l'administrateur.\n\nAccepter pour cette session ?\n\n"
-                     "La fenêtre du client s'affiche avec un bouton « Arrêter l'action ». Chaque "
-                     "partage est enregistré dans le journal.")) {
-        return;
-    }
+    if (!consent_begin("Partage d'écran")) return;
+    job = (ScreenJob *)calloc(1, sizeof *job);
+    if (!job) return;
+    snprintf(job->cmdId, sizeof job->cmdId, "%s", g_client.active_cmd);
     InterlockedExchange(&g_screen_on, 1);
     refresh_active();
-    if (!start_thread(screen_thread, NULL)) {
+    if (!start_thread(screen_thread, job)) {
+        free(job);
         InterlockedExchange(&g_screen_on, 0);
         refresh_active();
         notify("Partage d'écran impossible : thread non créé.");
@@ -1367,36 +1194,82 @@ done:
     return ok;
 }
 
+static int semver_cmp(const char *a, const char *b) {
+    int pa[3] = {0, 0, 0}, pb[3] = {0, 0, 0};
+    int i;
+    sscanf(a ? a : "", "%d.%d.%d", &pa[0], &pa[1], &pa[2]);
+    sscanf(b ? b : "", "%d.%d.%d", &pb[0], &pb[1], &pb[2]);
+    for (i = 0; i < 3; i++) {
+        if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+/* Paquet signe : [signature RSA 256]["DVUP1"][u16 len version][version]
+ * [u16 len minVersion][minVersion][executable]. */
 static void handle_update(void) {
-    char path[1200], enc_server[700], enc_mutex[200];
     unsigned char *pkg = NULL;
     size_t pkglen = 0;
     const size_t siglen = 256;
-    wchar_t wnew[MAX_PATH + 16], wold[MAX_PATH + 16], wcmd[4096];
+    const unsigned char *payload;
+    size_t paylen, off;
+    unsigned int vlen, mlen;
+    char version[32], minver[32];
+    wchar_t wnew[MAX_PATH + 16], wold[MAX_PATH + 16], wargs[4096], wver[64];
     HANDLE h;
     DWORD wrote = 0;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
-    const wchar_t *cl, *tail;
 
-    if (!ui_ask_consent("DisViewer demande l'autorisation de mettre à jour le client sur cet "
-                        "ordinateur.\n\nLa signature de la mise à jour est vérifiée avant "
-                        "l'installation. Accepter ?")) {
-        notify("Mise à jour refusée par la personne au poste.");
-        return;
-    }
-    journal("Mise à jour acceptée par la personne au poste.");
-    url_encode(g_client.server, enc_server, sizeof enc_server);
-    url_encode(DEFAULT_MUTEX, enc_mutex, sizeof enc_mutex);
-    snprintf(path, sizeof path, "/api/client/update?id=%s&server=%s&mutex=%s", g_client.id, enc_server,
-             enc_mutex);
-    if (!net_http_get(path, &pkg, &pkglen, 1024 * 1024) || pkglen < siglen + 1024) {
+    if (!consent_begin("Mise à jour de l'agent")) return;
+    if (!net_http_get("/api/client/update", &pkg, &pkglen, 8 * 1024 * 1024) || pkglen < siglen + 16) {
         notify("Mise à jour indisponible : téléchargement impossible.");
         free(pkg);
         return;
     }
-    if (!actions_verify_signature(pkg, siglen, pkg + siglen, pkglen - siglen)) {
+    payload = pkg + siglen;
+    paylen = pkglen - siglen;
+    if (!actions_verify_signature(pkg, siglen, payload, paylen)) {
         notify("Mise à jour refusée : signature invalide.");
+        journal("Mise à jour refusée : signature RSA invalide.");
+        free(pkg);
+        return;
+    }
+    if (paylen < 9 || memcmp(payload, "DVUP1", 5) != 0) {
+        notify("Mise à jour refusée : format inconnu.");
+        free(pkg);
+        return;
+    }
+    off = 5;
+    vlen = (unsigned int)payload[off] | ((unsigned int)payload[off + 1] << 8);
+    off += 2;
+    if (off + vlen + 2 > paylen || vlen >= sizeof version) {
+        notify("Mise à jour refusée : en-tête invalide.");
+        free(pkg);
+        return;
+    }
+    memcpy(version, payload + off, vlen);
+    version[vlen] = 0;
+    off += vlen;
+    mlen = (unsigned int)payload[off] | ((unsigned int)payload[off + 1] << 8);
+    off += 2;
+    if (off + mlen > paylen || mlen >= sizeof minver) {
+        notify("Mise à jour refusée : en-tête invalide.");
+        free(pkg);
+        return;
+    }
+    memcpy(minver, payload + off, mlen);
+    minver[mlen] = 0;
+    off += mlen;
+    if (paylen - off < 1024) {
+        notify("Mise à jour refusée : exécutable absent.");
+        free(pkg);
+        return;
+    }
+    /* Version minimale imposee : en-tete signe + politique recue au check-in. */
+    if (semver_cmp(version, minver) < 0 || semver_cmp(version, g_client.min_version) < 0) {
+        notify("Mise à jour refusée : version %s inférieure au minimum imposé.", version);
+        journal("Mise à jour refusée : version %s < minimum (%s / %s).", version, minver, g_client.min_version);
         free(pkg);
         return;
     }
@@ -1408,8 +1281,7 @@ static void handle_update(void) {
         free(pkg);
         return;
     }
-    if (!WriteFile(h, pkg + siglen, (DWORD)(pkglen - siglen), &wrote, NULL) ||
-        wrote != pkglen - siglen) {
+    if (!WriteFile(h, payload + off, (DWORD)(paylen - off), &wrote, NULL) || wrote != paylen - off) {
         CloseHandle(h);
         DeleteFileW(wnew);
         free(pkg);
@@ -1418,51 +1290,33 @@ static void handle_update(void) {
     }
     CloseHandle(h);
     free(pkg);
-    if (!MoveFileExW(g_client.exe_path, wold, MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(wnew);
-        notify("Mise à jour impossible : exécutable verrouillé.");
-        return;
-    }
-    if (!MoveFileExW(wnew, g_client.exe_path, MOVEFILE_REPLACE_EXISTING)) {
-        MoveFileExW(wold, g_client.exe_path, MOVEFILE_REPLACE_EXISTING);
-        DeleteFileW(wnew);
-        notify("Mise à jour impossible : remplacement refusé.");
-        return;
-    }
-    {
-        static const char done_msg[] = "Mise à jour installée, redémarrage du client.";
-        journal("%s", done_msg);
-        net_post_report("notice", NULL, done_msg, strlen(done_msg));
-    }
-
-    /* Relance avec les memes arguments. */
-    cl = GetCommandLineW();
-    tail = cl;
-    if (*tail == L'"') {
-        tail++;
-        while (*tail && *tail != L'"') tail++;
-        if (*tail == L'"') tail++;
-    } else {
-        while (*tail && *tail != L' ' && *tail != L'\t') tail++;
-    }
+    journal("Mise à jour %s vérifiée (signature RSA valide, version >= %s).", version, g_client.min_version);
+    notify("Mise à jour %s vérifiée, application en cours.", version);
+    /* Processus aide : arrête le service, remplace l'exécutable, redémarre,
+       et revient à l'ancienne version si le nouveau service ne démarre pas. */
+    to_wide(version, wver, 64);
+    swprintf(wargs, 4096, L"-apply-update \"%ls\" \"%ls\" \"%ls\"", wnew, wold, wver);
     memset(&si, 0, sizeof si);
     memset(&pi, 0, sizeof pi);
     si.cb = sizeof si;
-    if (swprintf(wcmd, 4096, L"\"%ls\"%ls", g_client.exe_path, tail) > 0 &&
-        CreateProcessW(g_client.exe_path, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    if (CreateProcessW(g_client.exe_path, wargs, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         if (pi.hProcess) CloseHandle(pi.hProcess);
         if (pi.hThread) CloseHandle(pi.hThread);
-        ExitProcess(0);
+    } else {
+        DeleteFileW(wnew);
+        notify("Mise à jour impossible : processus de remplacement non lancé.");
     }
-    notify("Mise à jour installée mais redémarrage impossible : relance le client.");
 }
 
 /* ------------------------ Ordres recus --------------------------- */
 
 static void handle_order(const char *start, const char *end) {
-    char action[32], kind[32], path[520], text[520], name[300], state[16], op[16], scope[48];
+    char action[32], kind[32], path[520], text[520], name[300], state[16], op[16], scope[48], cmd_id[40];
     long pid;
 
+    cmd_id[0] = 0;
+    json_get(start, end, "cmdId", cmd_id, sizeof cmd_id);
+    snprintf(g_client.active_cmd, sizeof g_client.active_cmd, "%s", cmd_id[0] ? cmd_id : "0");
     if (!json_get(start, end, "action", action, sizeof action)) return;
     kind[0] = path[0] = text[0] = name[0] = state[0] = op[0] = scope[0] = 0;
     json_get(start, end, "kind", kind, sizeof kind);
@@ -1473,9 +1327,13 @@ static void handle_order(const char *start, const char *end) {
     json_get(start, end, "op", op, sizeof op);
     json_get(start, end, "scope", scope, sizeof scope);
     pid = json_get_int(start, end, "pid", -1);
+    journal("Ordre reçu : %s (cmdId %s)", action, g_client.active_cmd);
 
     if (strcmp(action, "message") == 0) {
-        if (text[0]) ui_show_message(text);
+        if (text[0]) {
+            ui_show_message(text);
+            notify("Message affiché : %s", text);
+        }
     } else if (strcmp(action, "collect") == 0) {
         Buf b;
         memset(&b, 0, sizeof b);
@@ -1485,23 +1343,21 @@ static void handle_order(const char *start, const char *end) {
         else if (strcmp(kind, "startup") == 0) collect_startup(&b);
         else if (strcmp(kind, "net") == 0) collect_net(&b);
         else if (strcmp(kind, "files") == 0) {
-            /* La liste d'un dossier est une lecture de fichiers : accord requis. */
-            if (!consent_for(&g_consent_files, "Lecture de fichiers",
-                             "DisViewer demande l'autorisation de lire des fichiers sur cet ordinateur.\n\n"
-                             "Accepter pour cette session ?\n\n"
-                             "Chaque lecture est enregistrée dans le journal. Vous pouvez tout arrêter avec le "
-                             "bouton « Arrêter l'action » ou « Quitter et fermer ».")) {
-                return;
-            }
+            if (!consent_begin("Lecture de fichiers")) return;
             journal("Dossier lu : %s", path[0] ? path : "C:\\");
             collect_files(&b, path);
+        } else {
+            return;
         }
-        else return;
         if (!b.data) buf_adds(&b, "");
-        net_post_report(kind, NULL, b.data ? b.data : "", b.len);
+        if (!net_post_report(kind, NULL, b.data ? b.data : "", b.len, g_client.active_cmd)) {
+            notify("Envoi du résultat impossible (%s).", kind);
+        }
+        journal("Collecte %s envoyée (%lu octets).", kind, (unsigned long)b.len);
         free(b.data);
     } else if (strcmp(action, "reconnect") == 0) {
         journal("Reconnexion demandée par l'administrateur.");
+        notify("Reconnexion demandée par l'administrateur.");
         net_reconnect_now();
     } else if (strcmp(action, "kill") == 0) {
         if (pid > 0) handle_kill((unsigned long)pid);
@@ -1524,49 +1380,7 @@ static void handle_order(const char *start, const char *end) {
     }
 }
 
-/* Point d'entree : ordres remis dans la reponse de statut :
- * {"ok":true,"orders":[{"action":"...", ...}]} */
-void actions_parse_orders(const char *body) {
-    const char *orders, *p;
-
-    if (!body) return;
-    orders = strstr(body, "\"orders\"");
-    if (!orders) return;
-    orders = strchr(orders, '[');
-    if (!orders) return;
-    p = orders + 1;
-    for (;;) {
-        const char *obj = strchr(p, '{');
-        const char *bracket = strchr(p, ']');
-        const char *q;
-        int depth = 1, in_str = 0;
-
-        if (!obj) break;
-        if (bracket && bracket < obj) break;
-        q = obj + 1;
-        while (*q) {
-            if (in_str) {
-                if (*q == '\\' && q[1]) q += 2;
-                else {
-                    if (*q == '"') in_str = 0;
-                    q++;
-                }
-            } else if (*q == '"') {
-                in_str = 1;
-                q++;
-            } else if (*q == '{') {
-                depth++;
-                q++;
-            } else if (*q == '}') {
-                depth--;
-                if (depth == 0) break;
-                q++;
-            } else {
-                q++;
-            }
-        }
-        if (depth != 0) break;
-        handle_order(obj, q);
-        p = q + 1;
-    }
+/* Point d'entree : objet JSON de l'ordre recu dans "command" du check-in. */
+void actions_handle_command(const char *start, const char *end) {
+    handle_order(start, end);
 }
